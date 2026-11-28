@@ -256,7 +256,8 @@
   }
 
   function lineChart(el, points, series, opts = {}) {
-    const W = 640, H = opts.h || 210, P = { l: 34, r: 10, t: 10, b: 24 };
+    // drawn at the container's real width so text stays the same size on any screen
+    const W = Math.max(360, Math.round(el.clientWidth || 640)), H = Math.min(opts.h || 210, 420), P = { l: 34, r: 10, t: 10, b: 24 };
     const vals = points.flatMap((p) => series.map((s) => p[s.key])).filter((v) => v != null);
     const lo = opts.min ?? Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10), hi = opts.max ?? 100;
     const x = (i) => P.l + (i * (W - P.l - P.r)) / Math.max(1, points.length - 1);
@@ -328,7 +329,8 @@
   const rateColor = (r) => r == null ? "var(--off)" : r >= 90 ? "var(--present)" : r >= 80 ? "var(--late)" : "var(--absent)";
 
   function networkMap(el, stations) {
-    const W = 900, H = 480, P = 34, K = 0.866;
+    // the map fills the panel's width at about 520 px tall, whatever the screen size
+    const H = 480, W = Math.max(700, Math.round((el.clientWidth || 900) * H / 520)), P = 34, K = 0.866;
     // group stations that share a city into one node with satellites
     const groups = new Map(), unplaced = [];
     stations.forEach((st) => {
@@ -1401,6 +1403,16 @@
     catch (e) { if (e.message !== "signed out") $("#view").innerHTML = `<div class="empty">Couldn't load this page: ${esc(e.message)}. Check that the SmartAttend service is running, then <a href="javascript:location.reload()">reload</a>.</div>`; }
   }
   window.addEventListener("hashchange", render);
+  // redraw the map and chart when the window is maximised, made full screen or resized
+  let resizeT, lastW = window.innerWidth;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => {
+      if (Math.abs(window.innerWidth - lastW) < 40 || !state.me || $(".modal-back")) return;
+      lastW = window.innerWidth;
+      if (route().name === "dashboard" && $("#bigRate")) viewDashboard(route(), true);
+    }, 350);
+  });
 
   async function boot() {
     state.meta = await api("/api/meta");

@@ -81,6 +81,7 @@ async function createWindow() {
       `<body style="font-family:Segoe UI,sans-serif;padding:40px;color:#15211C"><h2>SmartAttend could not start</h2>
        <p>${e.message}. ${cfg.serverUrl ? "Check that the central server " + cfg.serverUrl + " is reachable." : "Close the app and open it again. If it keeps happening, send the log to IT."}</p></body>`));
   }
+  win.maximize();        // open using the whole screen
   win.show();
 }
 
