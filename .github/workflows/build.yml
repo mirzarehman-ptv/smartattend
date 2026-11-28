@@ -21,6 +21,20 @@ jobs:
         run: |
           pip install -r requirements.txt pyinstaller
           pyinstaller --noconfirm --onedir --name smartattend-server --add-data "../frontend;frontend" --add-data "../sql;sql" --hidden-import pyodbc --hidden-import waitress --hidden-import seed_demo app.py
+      - name: Check the built service starts and works
+        shell: pwsh
+        run: |
+          $env:SMARTATTEND_DATA = "$env:RUNNER_TEMP\sa"; $env:SMARTATTEND_PORT = "8799"
+          $p = Start-Process -FilePath "backend\dist\smartattend-server\smartattend-server.exe" -PassThru
+          Start-Sleep -Seconds 25
+          $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+          (Invoke-WebRequest http://127.0.0.1:8799/ -UseBasicParsing).StatusCode
+          Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8799/api/login -Body '{"username":"admin","password":"admin123"}' -ContentType 'application/json' -WebSession $s | Out-Null
+          $d = Invoke-RestMethod http://127.0.0.1:8799/api/dashboard -WebSession $s
+          "Staff on the dashboard: $($d.staff)"; if ($d.staff -lt 100) { exit 1 }
+          $t = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8799/api/settings/test -Body '{"mode":"sqlserver","sqlserver":{"server":"127.0.0.1,1","database":"Biometric","user":"x","password":"y"}}' -ContentType 'application/json' -WebSession $s
+          "SQL Server driver check: $($t.message)"; if ($t.message -like "*No SQL Server driver*") { exit 1 }
+          Stop-Process -Id $p.Id
       - uses: actions/setup-node@v4
         with: { node-version: "20" }
       - name: Build the Windows installer
@@ -52,6 +66,18 @@ jobs:
         run: |
           pip install flask waitress openpyxl reportlab pymssql pyinstaller
           pyinstaller --noconfirm --onedir --name smartattend-server --add-data "../frontend:frontend" --add-data "../sql:sql" --hidden-import pymssql --hidden-import waitress --hidden-import seed_demo app.py
+      - name: Check the built service starts and works
+        run: |
+          export SMARTATTEND_DATA="$RUNNER_TEMP/sa" SMARTATTEND_PORT=8799
+          backend/dist/smartattend-server/smartattend-server &
+          sleep 25
+          curl -sf http://127.0.0.1:8799/ > /dev/null
+          curl -sf -c c.txt -H 'Content-Type: application/json' -d '{"username":"admin","password":"admin123"}' http://127.0.0.1:8799/api/login > /dev/null
+          staff=$(curl -sf -b c.txt http://127.0.0.1:8799/api/dashboard | python3 -c "import sys,json; print(json.load(sys.stdin)['staff'])")
+          echo "Staff on the dashboard: $staff"; [ "$staff" -gt 100 ]
+          msg=$(curl -sf -b c.txt -H 'Content-Type: application/json' -d '{"mode":"sqlserver","sqlserver":{"server":"127.0.0.1:1","database":"Biometric","user":"x","password":"y"}}' http://127.0.0.1:8799/api/settings/test)
+          echo "SQL Server driver check: $msg"; ! echo "$msg" | grep -q "No SQL Server driver"
+          kill %1
       - uses: actions/setup-node@v4
         with: { node-version: "20" }
       - name: Build the Mac disk image
