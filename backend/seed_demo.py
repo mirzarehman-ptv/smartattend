@@ -54,6 +54,7 @@ CREATE TABLE SA_AuditLog (ID INTEGER PRIMARY KEY AUTOINCREMENT, LogTime TEXT, Us
                           Entity TEXT, EntityKey TEXT, Details TEXT);
 CREATE TABLE SA_RolePermissions (RoleID INTEGER, Permission TEXT);
 CREATE TABLE SA_Passwords (UserID INTEGER PRIMARY KEY, Hash TEXT, ChangedAt TEXT);
+CREATE TABLE SA_Notes (Kind TEXT, KeyText TEXT, Value TEXT, ChangedBy TEXT, ChangedAt TEXT);
 """
 
 STATIONS = ["PTV Headquarter Islamabad", "PTV News Islamabad", "Pakistan TV Islamabad", "PTV Home Islamabad",

@@ -20,7 +20,7 @@ jobs:
         working-directory: backend
         run: |
           pip install -r requirements.txt pyinstaller
-          pyinstaller --noconfirm --onedir --name smartattend-server --add-data "../frontend;frontend" --add-data "../sql;sql" --hidden-import pyodbc --hidden-import waitress --hidden-import seed_demo app.py
+          pyinstaller --noconfirm --onedir --name smartattend-server --add-data "../frontend;frontend" --add-data "../sql;sql" --add-data "fonts;fonts" --hidden-import station_report --hidden-import pyodbc --hidden-import waitress --hidden-import seed_demo app.py
       - name: Check the built service starts and works
         shell: pwsh
         run: |
@@ -34,6 +34,8 @@ jobs:
           "Staff on the dashboard: $($d.staff)"; if ($d.staff -lt 100) { exit 1 }
           $t = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8799/api/settings/test -Body '{"mode":"sqlserver","sqlserver":{"server":"127.0.0.1,1","database":"Biometric","user":"x","password":"y"}}' -ContentType 'application/json' -WebSession $s
           "SQL Server driver check: $($t.message)"; if ($t.message -like "*No SQL Server driver*") { exit 1 }
+          Invoke-WebRequest "http://127.0.0.1:8799/api/export/station-report.pdf?center=10" -WebSession $s -OutFile r.pdf -UseBasicParsing
+          if (-not ([IO.File]::ReadAllText("$PWD\r.pdf") -match "Roboto-Bold")) { "Station report PDF has no fonts"; exit 1 }; "Station report PDF OK"
           Stop-Process -Id $p.Id
       - uses: actions/setup-node@v4
         with: { node-version: "20" }
@@ -65,7 +67,7 @@ jobs:
         working-directory: backend
         run: |
           pip install flask waitress openpyxl reportlab pymssql pyinstaller
-          pyinstaller --noconfirm --onedir --name smartattend-server --add-data "../frontend:frontend" --add-data "../sql:sql" --hidden-import pymssql --hidden-import waitress --hidden-import seed_demo app.py
+          pyinstaller --noconfirm --onedir --name smartattend-server --add-data "../frontend:frontend" --add-data "../sql:sql" --add-data "fonts:fonts" --hidden-import station_report --hidden-import pymssql --hidden-import waitress --hidden-import seed_demo app.py
       - name: Check the built service starts and works
         run: |
           export SMARTATTEND_DATA="$RUNNER_TEMP/sa" SMARTATTEND_PORT=8799
@@ -77,6 +79,7 @@ jobs:
           echo "Staff on the dashboard: $staff"; [ "$staff" -gt 100 ]
           msg=$(curl -sf -b c.txt -H 'Content-Type: application/json' -d '{"mode":"sqlserver","sqlserver":{"server":"127.0.0.1:1","database":"Biometric","user":"x","password":"y"}}' http://127.0.0.1:8799/api/settings/test)
           echo "SQL Server driver check: $msg"; ! echo "$msg" | grep -q "No SQL Server driver"
+          curl -sf -b c.txt -o r.pdf "http://127.0.0.1:8799/api/export/station-report.pdf?center=10" && grep -aq "Roboto-Bold" r.pdf && echo "Station report PDF OK"
           kill %1
       - uses: actions/setup-node@v4
         with: { node-version: "20" }

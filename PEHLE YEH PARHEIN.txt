@@ -59,3 +59,13 @@ MAC PAR:
    - Mac par khud chalana ho: "Start SmartAttend (Mac).command" par right-click > Open.
      Demo data foran chalega. Asal SQL Server se jorne ke liye Mac par Microsoft ka
      "ODBC Driver 18 for SQL Server" install karna hoga (IT kar sakta hai).
+
+STATION REPORT (HR wala rangon wala format)
+   Upar menu mein "Station report" kholein. Station aur mahine (From / to) chunein.
+   Har department ki alag table banegi: NAME, P.NO, Designation, har mahine ki hazri (bracket mein kaam ke din),
+   Check out Not Mark, Attendance Not Mark, On Leave aur Remarks -- bilkul Karachi wali file ki tarah, wahi rang.
+   Lal = 10 ya zyada din hazri nahi lagi, halka lal = 6 ya zyada din check-out nahi, hara = 12 ya zyada din chutti,
+   naam peela = 5 ya zyada din late / jaldi gaye, narangi = data hi nahi (machine par kabhi punch nahi hua).
+   "Biometric Attachment Blank" (neela) aur Contractual / PBE aap khud lagate hain: row par click karein.
+   Aap ki tabdeeli yaad rehti hai aur Excel / PDF mein bhi aati hai. Excel aur PDF button upar daein taraf hain.
+

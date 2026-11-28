@@ -21,3 +21,6 @@ IF OBJECT_ID('dbo.SA_RolePermissions') IS NULL
 CREATE TABLE dbo.SA_RolePermissions (RoleID INT NOT NULL, Permission VARCHAR(30) NOT NULL);
 IF OBJECT_ID('dbo.SA_Passwords') IS NULL
 CREATE TABLE dbo.SA_Passwords (UserID INT PRIMARY KEY, Hash VARCHAR(255) NOT NULL, ChangedAt DATETIME NOT NULL);
+IF OBJECT_ID('dbo.SA_Notes') IS NULL
+CREATE TABLE dbo.SA_Notes (Kind VARCHAR(20) NOT NULL, KeyText NVARCHAR(120) NOT NULL, Value NVARCHAR(MAX) NULL,
+                           ChangedBy NVARCHAR(50) NULL, ChangedAt DATETIME NOT NULL);

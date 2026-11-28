@@ -42,7 +42,7 @@ SCHEMA = {
     "Notifications": {"table": "Notifications", "id": "ID", "type": "Type", "from": "NotificationFrom", "to": "NotificationTo",
                       "message": "Message", "date": "NotificationDate", "active": "IsActive", "ack": "AcknowledgedDate"},
 }
-SA_TABLES = ["SA_Requests", "SA_Files", "SA_AuditLog", "SA_RolePermissions", "SA_Passwords"]
+SA_TABLES = ["SA_Requests", "SA_Files", "SA_AuditLog", "SA_RolePermissions", "SA_Passwords", "SA_Notes"]
 
 DEFAULT_CONFIG = {
     "mode": "demo",

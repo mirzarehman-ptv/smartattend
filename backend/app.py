@@ -20,6 +20,7 @@ from db import (DATA_DIR, SA_TABLES, SCHEMA as S, Database, load_config, referen
 from engine import Engine
 from exports import pdf, xlsx
 from insights import anomalies, device_status
+import station_report as SR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FRONTEND = os.environ.get("SMARTATTEND_FRONTEND") or os.path.join(os.path.dirname(HERE), "frontend")
@@ -482,6 +483,83 @@ def export_monthly(fmt):
              _h(r["ot_min"]), r["missing_out"]] for r in rows]
     sub = f"{first.strftime('%d %b')} to {last.strftime('%d %b %Y')}" + _station_label()
     return _send(fmt, f"monthly-{first.strftime('%Y-%m')}", "Monthly attendance summary", sub, cols, data)
+
+
+# ------------------------------------------------------------------ station biometric report (HR sheet layout)
+def _report_args():
+    c = arg_center()
+    if isinstance(c, (list, tuple, set)):
+        c = sorted(c)[0] if len(c) == 1 or not request.args.get("center") else (int(request.args["center"]) if int(request.args["center"]) in c else None)
+    if not c:
+        return None
+    d1, d2 = arg_date("from"), arg_date("to")
+    if not d1 or not d2:
+        last = engine().latest_date()
+        d2 = d2 or last
+        d1 = d1 or d2.replace(day=1)
+    if d2 < d1:
+        d1, d2 = d2, d1
+    if (d2 - d1).days > 186:
+        d1 = d2 - timedelta(days=186)
+    dept = request.args.get("dept")
+    return c, d1, d2, int(dept) if dept and dept.isdigit() else None
+
+
+@app.get("/api/station-report")
+@login_required
+def station_report_api():
+    a = _report_args()
+    if not a:
+        return jsonify({"error": "Choose a station first."}), 400
+    rep = SR.build(engine(), db(), cfg, *a)
+    for s in rep["sections"]:
+        for r in s["rows"]:
+            r["styles"] = SR.cell_styles(r, len(s["months"]))
+    return jsonify({**rep, "categories": SR.CATEGORIES, "choices": SR.ROW_CHOICES,
+                    "can_edit": "amend" in current_user()["perms"], "can_type": "employees" in current_user()["perms"]})
+
+
+@app.get("/api/export/station-report.<fmt>")
+@login_required
+def station_report_export(fmt):
+    a = _report_args()
+    if not a:
+        abort(400)
+    rep = SR.build(engine(), db(), cfg, *a)
+    name = f"{(rep['center_name'] or 'station').replace(' ', '_').upper()}_BIOMETRIC_DATA_{rep['from']}_to_{rep['to']}"
+    if fmt == "xlsx":
+        body, mime = SR.to_xlsx(rep), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif fmt == "pdf":
+        body, mime = SR.to_pdf(rep), "application/pdf"
+    else:
+        abort(404)
+    return Response(body, mimetype=mime, headers={"Content-Disposition": f'attachment; filename="{name}.{fmt}"'})
+
+
+@app.post("/api/station-report/row")
+@need("amend")
+def station_report_row():
+    j = request.get_json(force=True) or {}
+    period, pno = str(j.get("period") or ""), j.get("pno")
+    if period.count("|") != 2 or not str(pno).isdigit():
+        return jsonify({"error": "Missing report or employee."}), 400
+    cat = j.get("cat") if j.get("cat") in SR.ROW_CHOICES else "auto"
+    remark = j.get("remark")
+    remark = None if remark is None else str(remark).strip()[:200]
+    val = None if cat == "auto" and remark is None else json.dumps({"cat": cat, "remark": remark})
+    SR.Notes(db(), cfg).set("report", f"{period}|{int(pno)}", val, current_user()["name"])
+    return jsonify({"ok": True})
+
+
+@app.post("/api/employee-type")
+@need("employees")
+def employee_type():
+    j = request.get_json(force=True) or {}
+    pno, t = j.get("pno"), j.get("type")
+    if not str(pno).isdigit() or t not in SR.EMP_TYPES:
+        return jsonify({"error": "Choose regular, contractual or PBE."}), 400
+    SR.Notes(db(), cfg).set("emptype", int(pno), None if t == "regular" else t, current_user()["name"])
+    return jsonify({"ok": True})
 
 
 @app.get("/api/export/payroll.<fmt>")

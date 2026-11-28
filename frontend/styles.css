@@ -436,13 +436,14 @@ table.data td.name small { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
-@media (max-width: 1760px) {
+@media (max-width: 2100px) {
   .user-chip .nm { display: none; }
   .user-chip { padding: 4px; }
   .ask-btn { min-width: 0; }
   .ask-btn .ask-label, .ask-btn kbd { display: none; }
 }
 @media (max-width: 1400px) { .clock { display: none; } }
+@media (max-width: 1500px) { .nav a span:not(.badge) { display: none; } .nav a { padding: 0 12px; } }
 @media (max-width: 1320px) {
   .nav a span { display: none; }
   .ask-btn { min-width: 0; }
@@ -588,8 +589,29 @@ td .btn { height: 30px; padding: 0 10px; font-size: 12.5px; }
   .nav a[aria-current="page"]::after, .nav-drop > button[aria-current="page"]::after { left: 10px; right: 10px; }
   .gsearch .input { width: 170px; }
 }
+@media (max-width: 1800px) { .clock { display: none; } }
 @media (max-width: 1420px) { .demo-pill { display: none; } .gsearch .input { width: 140px; } }
 
 .filters .byshift{background:color-mix(in srgb,var(--late) 7%,transparent);border-radius:10px;padding:10px 12px;margin-bottom:8px}
 .filters .byshift .chip[aria-pressed="true"]{background:var(--late);border-color:var(--late);color:#fff}
 .input.mins{width:78px}
+
+/* station report: a paper-like sheet that matches the exported PDF in both themes */
+.inl{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.rep-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;align-items:center}
+.rep-legend b{color:var(--text);margin-left:3px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px;border:1px solid rgba(0,0,0,.15)}
+.rep-help{font-size:12.5px;margin:2px 0 12px;max-width:110ch}
+.sheet{background:#fff;color:#000;border-radius:12px;padding:18px 22px 26px;font-family:Roboto,"Helvetica Neue",Arial,sans-serif;overflow-x:auto}
+.sheet h3{text-align:center;font:700 17px "Helvetica Neue",Helvetica,Arial,sans-serif;margin:22px 0 8px;letter-spacing:.01em}
+.sheet h3:first-child{margin-top:4px}
+.sheet table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:980px}
+.sheet th,.sheet td{border:1px solid #9e9e9e;padding:4px 6px;vertical-align:top;text-align:left}
+.sheet th{background:#BEC0BF;font-weight:700}
+.sheet th.hco{background:#FF644E}.sheet th.hlv{background:#88FA4E}
+.sheet td.b{font-weight:700}.sheet td.n{text-align:right;font-variant-numeric:tabular-nums}
+.sheet td:first-child{width:19%}.sheet td:nth-child(3){width:18%}.sheet td:last-child{width:22%}
+.sheet tr[role=button]{cursor:pointer}
+.sheet tr[role=button]:hover td,.sheet tr[role=button]:focus-visible td{box-shadow:inset 0 0 0 9999px rgba(0,0,0,.07)}
+.sheet tr[role=button]:focus-visible{outline:2px solid var(--accent,#2f6fed);outline-offset:-2px}
+.sheet .ed{font-weight:400;opacity:.7}

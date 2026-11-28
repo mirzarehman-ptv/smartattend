@@ -129,6 +129,7 @@
     ["dashboard", "Overview", ICON.dash],
     ["attendance", "Attendance", ICON.search],
     ["monthly", "Monthly", ICON.month],
+    ["report", "Station report", ICON.pdf],
     ["employees", "Employees", ICON.people],
     ["requests", "Amendments", ICON.edit],
   ];
@@ -869,6 +870,82 @@
     if ($("#clr2")) $("#clr2").onclick = (e) => { e.preventDefault(); go("attendance", { date: d }); };
   }
 
+  // ------------------------------------------------------------ station report (HR sheet layout)
+  const CAT_LABEL = { auto: "Automatic", none: "No colour (all fine)", notmark: "Red: attendance not marked", missing: "Orange: data missing",
+    checkout: "Salmon: check-out not marked", late: "Yellow: late arrival / early departure", leave: "Green: on leave", blank: "Blue: biometric attachment blank" };
+  const monthEnd = (ym) => { const [y, m] = ym.split("-").map(Number); return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`; };
+  async function viewReport(r) {
+    const p = r.params, latest = state.meta.latest_date;
+    const lm = parseD(latest); lm.setDate(1); lm.setMonth(lm.getMonth() - 1);
+    const fromM = p.from || isoD(lm).slice(0, 7), toM = p.to || latest.slice(0, 7);
+    const center = state.me.center || p.center || "";
+    setTitle("Station report", `<label class="inl">From <input class="input" type="month" id="fFrom" value="${fromM}" max="${state.meta.today.slice(0, 7)}"></label>
+      <label class="inl">to <input class="input" type="month" id="fTo" value="${toM}" min="${fromM}" max="${state.meta.today.slice(0, 7)}"></label>${stationSelect(center, false)}
+      <button class="btn" type="button" id="xX">${ICON.xls} Excel</button><button class="btn btn-primary" type="button" id="xP">${ICON.pdf} PDF</button>`,
+      "The HR biometric sheet for one station: one table per department, coloured by the colour code");
+    const sel = $("#fCenter");
+    const cur = center || (sel ? sel.value : "");
+    if (sel && !center) sel.value = cur;
+    $("#fFrom").onchange = (e) => e.target.value && setParam({ from: e.target.value, to: toM < e.target.value ? e.target.value : toM });
+    $("#fTo").onchange = (e) => e.target.value && setParam({ to: e.target.value });
+    if (sel) sel.onchange = (e) => setParam({ center: e.target.value });
+    const q = qs({ center: cur, from: `${fromM}-01`, to: monthEnd(toM), dept: p.dept });
+    $("#xX").onclick = () => download(`/api/export/station-report.xlsx?${q}`);
+    $("#xP").onclick = () => download(`/api/export/station-report.pdf?${q}`);
+    loading();
+    const data = await api(`/api/station-report?${q}`);
+    const cnt = {}; data.sections.forEach((s) => s.rows.forEach((x) => { cnt[x.cat] = (cnt[x.cat] || 0) + 1; }));
+    const th = data.thresholds;
+    $("#lead").innerHTML = `${esc(data.center_name)} · ${short(data.from)} to ${short(data.to)}${data.to < monthEnd(toM) && data.to === data.latest ? " (latest data)" : ""} · ${data.total} staff in ${data.sections.length} departments`;
+    const swatch = (k) => `<span class="sw" style="background:#${data.categories[k][1]}"></span>`;
+    $("#view").innerHTML = `
+      <div class="toolbar">
+        <select class="select" id="fDept" aria-label="Department"><option value="">All departments</option>${deptOptions(p.dept, { station: cur || null })}</select>
+        <span class="grow"></span>
+        <span class="muted rep-legend">${["notmark", "checkout", "leave", "late", "missing", "blank"].map((k) => `${swatch(k)}${esc(data.categories[k][0])} <b>${cnt[k] || 0}</b>`).join("")}</span>
+      </div>
+      <p class="muted rep-help">Red when attendance is not marked on ${th.notmark_min}+ days · salmon for ${th.checkout_min}+ days without check-out · green for ${th.leave_row_min}+ leave days · name in yellow for ${th.late_min_days}+ late arrivals or early departures.
+        ${data.can_edit ? "Click a row to change its colour or remark (for example Biometric Attachment Blank), or to mark someone as contractual or PBE. Your changes go into the Excel and PDF." : ""}</p>
+      <div class="sheet" id="sheet">${data.sections.map((s, si) => `
+        <h3>${esc(s.title)}</h3>
+        <table><thead><tr><th>NAME</th><th>P.NO</th><th>Designation</th>${s.months.map((m) => `<th>${esc(m.label)} (${m.days})</th>`).join("")}
+          <th class="hco">Check out<br>Not Mark</th><th class="hco">Attendance<br>Not Mark</th><th class="hlv">On Leave</th><th>Remarks</th></tr></thead>
+        <tbody>${s.rows.map((x, ri) => {
+          const v = [x.name, x.pno, x.title, ...x.months.map((m, i) => (m === null || x.month_missing[i]) ? "" : m), x.checkout || "", x.notmark || "", x.leave || "", x.remark];
+          return `<tr data-s="${si}" data-r="${ri}" ${data.can_edit ? `tabindex="0" role="button" aria-label="Edit ${esc(x.name)}"` : ""}>${v.map((c, i) => `<td class="${i > 2 ? "b" : ""} ${i === 1 || (i > 2 && i < v.length - 1) ? "n" : ""}" style="background:#${x.styles[i][0]};color:#${x.styles[i][1]}">${esc(String(c))}${i === v.length - 1 && x.edited ? ` <span class="ed" title="Changed by hand">✎</span>` : ""}</td>`).join("")}</tr>`;
+        }).join("")}</tbody></table>`).join("") || `<div class="empty">No staff in this station.</div>`}</div>`;
+    $("#fDept").onchange = (e) => setParam({ dept: e.target.value });
+    if (!data.can_edit) return;
+    const edit = (x) => {
+      const m = modal(`${x.name} · ${x.pno}`, `
+        <p class="muted" style="margin-top:0">${x.months.map((v, i) => `${esc(data.sections[0].months[i] ? data.sections[0].months[i].label : "")}: ${v ?? "–"}`).join(" · ")} · not marked ${x.notmark ?? "–"} · no check-out ${x.checkout ?? "–"} · leave ${x.leave ?? "–"} · late ${x.late_days} days${x.late_days ? ` (avg ${x.avg_late} min)` : ""} · left early ${x.early_days} days</p>
+        <label class="field">Row colour<select class="select" id="rCat">${data.choices.map((k) => `<option value="${k}" ${(x.edited ? x.cat : "auto") === k ? "selected" : ""}>${CAT_LABEL[k]}${k === "auto" ? ` (${CAT_LABEL[x.auto_cat]})` : ""}</option>`).join("")}</select></label>
+        <label class="field">Remarks<textarea class="input" id="rRem" rows="2">${esc(x.remark)}</textarea></label>
+        <div class="muted" style="font-size:12px;margin:-4px 0 10px">Automatic remark: ${esc(x.auto_remark || "(none)")} <button class="btn btn-ghost sm" type="button" id="rAuto">Use automatic</button></div>
+        ${data.can_type ? `<label class="field">Employment type (always)<select class="select" id="rType">${[["regular", "Regular"], ["contract", "Contractual (grey name)"], ["pbe", "PBE (pink P.NO)"]].map(([k, l]) => `<option value="${k}" ${x.type === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}`,
+      { foot: `<button class="btn" type="button" id="rReset">Back to automatic</button><span class="grow"></span><button class="btn" type="button" data-x2>Cancel</button><button class="btn btn-primary" type="button" id="rSave">Save</button>` });
+      let useAuto = false;
+      $("#rAuto", m.el).onclick = () => { $("#rRem", m.el).value = x.auto_remark; useAuto = true; };
+      $("#rRem", m.el).oninput = () => { useAuto = false; };
+      $("[data-x2]", m.el).onclick = m.close;
+      const post = async (cat, remark) => {
+        await api("/api/station-report/row", { method: "POST", body: JSON.stringify({ period: data.period, pno: x.pno, cat, remark }) });
+        if (data.can_type && $("#rType", m.el) && $("#rType", m.el).value !== x.type)
+          await api("/api/employee-type", { method: "POST", body: JSON.stringify({ pno: x.pno, type: $("#rType", m.el).value }) });
+      };
+      $("#rReset", m.el).onclick = async () => { try { await post("auto", null); m.close(); toast("Back to automatic"); render(); } catch (e) { m.err(e.message); } };
+      $("#rSave", m.el).onclick = async () => {
+        const rem = $("#rRem", m.el).value.trim();
+        try { await post($("#rCat", m.el).value, useAuto || rem === x.auto_remark ? null : rem); m.close(); toast("Saved"); render(); } catch (e) { m.err(e.message); }
+      };
+    };
+    $$("#sheet tr[data-r]").forEach((tr) => {
+      const x = data.sections[+tr.dataset.s].rows[+tr.dataset.r];
+      tr.onclick = () => edit(x);
+      tr.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); edit(x); } };
+    });
+  }
+
   // ------------------------------------------------------------ monthly
   const DAYCODE = { p: "present", l: "late", a: "absent", v: "leave", h: "holiday", o: "off", n: "pending" };
   async function viewMonthly(r) {
@@ -1506,7 +1583,7 @@
   // ------------------------------------------------------------ render loop
   const VIEWS = { dashboard: viewDashboard, attendance: viewAttendance, monthly: viewMonthly, employees: viewEmployees, employee: viewEmployee,
     devices: viewDevices, settings: viewSettings, requests: viewRequests, leave: viewLeave, shifts: viewShifts, holidays: viewHolidays,
-    users: viewUsers, audit: viewAudit };
+    users: viewUsers, audit: viewAudit, report: viewReport };
   async function render() {
     if (!state.me) return;
     const r = route();
