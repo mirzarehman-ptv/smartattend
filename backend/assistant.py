@@ -134,8 +134,8 @@ def rule_plan(q, engine):
         plan["intent"] = "summary"
     if plan["employee"] and plan["intent"] in ("help", "summary", "late_top"):
         plan["intent"] = "employee"
-    if plan["intent"] == "help":
-        # a name?
+    if plan["intent"] in ("help", "summary", "late_top", "absent_list", "leave_list") and not plan["employee"]:
+        # a person's full name ("Uzma Mirza ki hazri") means that person
         for e in engine.ref()["employees"].values():
             if e["name"].lower() in ql:
                 plan["employee"], plan["intent"] = e["pno"], "employee"
@@ -213,6 +213,12 @@ def answer(q, engine, cfg, scope_center=None):
         plan = rule_plan(q, engine)
     if scope_center:
         plan["center"] = scope_center
+        emp_ref = engine.ref()["employees"]
+        cur = emp_ref.get(int(plan["employee"])) if str(plan.get("employee") or "").isdigit() else None
+        if cur and cur["center"] != scope_center:
+            ql = q.lower()   # same name in the user's own station?
+            own = [e for e in emp_ref.values() if e["center"] == scope_center and e["name"].lower() in ql]
+            plan["employee"] = own[0]["pno"] if own else plan["employee"]
     ur = _is_urdu(q)
     ref = engine.latest_date()
     centers = engine.ref()["centers"]
@@ -265,8 +271,10 @@ def answer(q, engine, cfg, scope_center=None):
 
     if intent == "employee" and plan.get("employee"):
         e = engine.ref()["employees"].get(int(plan["employee"]))
+        if e and scope_center and e["center"] != scope_center:
+            e = None   # staff of other stations stay hidden from station users
         if not e:
-            res["answer"] = "Employee not found."
+            res["answer"] = ("Is PNo ya naam ka koi shakhs aap ke station mein nahi mila." if _is_urdu(q) else "No one with that name or PNo in your station.")
             return res
         days = engine.compute(d1, d2, [e])[e["pno"]]
         s = engine.summarize(days)

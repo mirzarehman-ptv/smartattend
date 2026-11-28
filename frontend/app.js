@@ -1363,9 +1363,10 @@
     const isNew = !x;
     const m = modal(isNew ? "Add user" : `Edit ${x.name || x.login}`, `
       <div class="row2"><label class="field">Username<input class="input" id="uLogin" value="${esc(x ? x.login : "")}" autocomplete="off"></label><label class="field">Full name<input class="input" id="uName" value="${esc(x ? x.name : "")}"></label></div>
-      <div class="row2"><label class="field">Role<select class="select" id="uRole">${u.roles.map((r) => `<option value="${r.id}" ${x && x.role === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
+      <div class="row2"><label class="field">Role<select class="select" id="uRole">${isNew ? `<option value="" selected disabled>Choose a role</option>` : ""}${u.roles.map((r) => `<option value="${r.id}" ${x && x.role === r.id ? "selected" : ""}>${esc(r.name)}${r.all ? " (sees every station)" : ""}</option>`).join("")}</select></label>
         <label class="field">Station<select class="select" id="uCenter">${state.meta.center_rows.map((c) => `<option value="${c.id}" ${x && x.center === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div>
       ${u.channels.length ? `<label class="field">Channel<select class="select" id="uChannel">${u.channels.map((c) => `<option value="${c.id}" ${x && x.channel === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : ""}
+      <p class="hint-line" id="uScope" style="margin:-6px 0 12px"></p>
       <label class="field">Approves amendments for (department heads)<select class="select" id="uDepts" multiple size="6">${deptOptions(null)}</select></label>
       <p class="hint-line" style="margin:-8px 0 0">Hold Ctrl to choose more than one department.</p>
       <label class="check"><input type="checkbox" id="uEnabled" ${!x || x.enabled ? "checked" : ""}> Account is active</label>
@@ -1373,9 +1374,16 @@
       <label class="check"><input type="checkbox" id="uLegacy"> Also use this password in the old AttendanceReport software. The old software needs it stored as plain text, so only tick this while both programs are in use.</label>`,
       { wide: true, foot: `<button class="btn" type="button" data-x2>Cancel</button><button class="btn btn-primary" type="button" id="uSave">${isNew ? "Add user" : "Save changes"}</button>` });
     if (x) $$("#uDepts option", m.el).forEach((o) => o.selected = x.depts.includes(+o.value));
+    const scopeHint = () => {
+      const r = u.roles.find((ro) => String(ro.id) === $("#uRole", m.el).value), st = $("#uCenter", m.el);
+      $("#uScope", m.el).innerHTML = !r ? "" : r.all ? `<b>Sees every station.</b> Give this role only to people who need all of PTV.`
+        : `Sees only <b>${esc(st.options[st.selectedIndex] ? st.options[st.selectedIndex].text : "")}</b> staff.`;
+    };
+    $("#uRole", m.el).onchange = scopeHint; $("#uCenter", m.el).onchange = scopeHint; scopeHint();
     $("[data-x2]", m.el).onclick = m.close;
     $("#uSave", m.el).onclick = async () => {
       const v = (id) => $(id, m.el) ? $(id, m.el).value : "";
+      if (!v("#uRole")) return m.err("Choose a role. Only roles marked \u201csees every station\u201d can see other stations.");
       if (v("#uPw") !== v("#uPw2")) return m.err("The two passwords don't match.");
       try {
         await post("/api/users", { id: x && x.id, login: v("#uLogin"), name: v("#uName"), role: v("#uRole"), center: v("#uCenter"), channel: v("#uChannel") || 1,

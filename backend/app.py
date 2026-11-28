@@ -180,7 +180,8 @@ def me_payload():
     u = current_user()
     ref = engine().ref()
     return {"id": u["id"], "name": u["name"], "login": u["login"], "role": u["role"], "role_name": u["role_name"],
-            "perms": u["perms"], "center": u["scope"], "center_name": ref["centers"].get(u["scope"]),
+            "perms": u["perms"], "center": u["scope"],
+            "center_name": ref["centers"].get(u["scope"]) or ("No station set - ask the admin" if u["scope"] == -1 else None),
             "station": u["station"], "mode": db().mode, "writes": writes_allowed(cfg) and db().has("SA_AuditLog")}
 
 
@@ -233,7 +234,8 @@ def dashboard():
         exp = st["present"] + st["late"] + st["absent"] + st["leave"]
         st["expected"] = exp
         st["rate"] = round(100 * (st["present"] + st["late"]) / exp, 1) if exp else None
-    devs = device_status(e, cfg.get("device_offline_hours", 24))
+    devs = [d for d in device_status(e, cfg.get("device_offline_hours", 24))
+            if center is None or (d["center"] in center if isinstance(center, (list, tuple, set)) else d["center"] == center)]
     for dv in devs:
         if dv["center"] in stations:
             stations[dv["center"]].setdefault("devices", []).append({"serial": dv["serial"], "status": dv["status"]})
@@ -844,7 +846,9 @@ def users():
         channels = db().query(f"SELECT {ch['id']} AS id, {ch['name']} AS name FROM {ch['table']}")
     except Exception:
         channels = []
-    return jsonify({"rows": rows, "roles": [{"id": k, "name": v} for k, v in roles.items()], "channels": channels})
+    allr = {r["id"]: r for r in W.roles_with_perms(db())}
+    return jsonify({"rows": rows, "roles": [{"id": k, "name": v, "all": "view_all" in (allr.get(k, {}).get("perms") or [])} for k, v in roles.items()],
+                    "channels": channels})
 
 
 @app.post("/api/users")

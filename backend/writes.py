@@ -116,7 +116,8 @@ def load_user(db, engine, uid):
     user["perms"] = role_permissions(db, user["role"], user["role_name"])
     ref = engine.ref()
     user["station"] = ref["c2s"].get(user["center_id"])
-    user["scope"] = None if "view_all" in user["perms"] else user["station"]
+    # no "See every station" permission and no station set: show nothing rather than everything
+    user["scope"] = None if "view_all" in user["perms"] else (user["station"] or -1)
     ud = S["UserDepartments"]
     try:
         user["depts"] = [x["d"] for x in db.query(f"SELECT {ud['dept']} AS d FROM {ud['table']} WHERE {ud['user']} = ?", (uid,))]
