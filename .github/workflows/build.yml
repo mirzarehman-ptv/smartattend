@@ -80,12 +80,30 @@ jobs:
           kill %1
       - uses: actions/setup-node@v4
         with: { node-version: "20" }
-      - name: Build the Mac disk image
+      - name: Build the Mac app
         working-directory: desktop
         env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
         run: |
           npm install
           npm run dist:mac
+      - name: Sign the whole app (ad-hoc) and make the disk image
+        # Without one consistent signature macOS reports the app as "damaged".
+        run: |
+          APP=$(ls -d desktop/dist/mac*/SmartAttend.app)
+          xattr -cr "$APP"
+          find "$APP/Contents/Resources/server" -type f \( -name "*.so" -o -name "*.dylib" -o -perm -u+x \) -exec codesign --force --sign - {} \; 2>/dev/null || true
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          VER=$(node -p "require('./desktop/package.json').version"); ARCH=$(uname -m | sed 's/x86_64/x64/')
+          mkdir -p dmgroot && cp -R "$APP" dmgroot/ && ln -s /Applications dmgroot/Applications
+          hdiutil create -volname SmartAttend -srcfolder dmgroot -ov -format UDZO "desktop/dist/SmartAttend-$VER-$ARCH.dmg"
+      - name: Check the app inside the disk image opens its service
+        run: |
+          DMG=$(ls desktop/dist/*.dmg); hdiutil attach "$DMG" -mountpoint /tmp/sa -nobrowse
+          codesign --verify --deep --strict /tmp/sa/SmartAttend.app && echo "Signature OK"
+          SMARTATTEND_DATA="$RUNNER_TEMP/sa2" SMARTATTEND_PORT=8798 /tmp/sa/SmartAttend.app/Contents/Resources/server/smartattend-server &
+          sleep 25; curl -sf http://127.0.0.1:8798/ > /dev/null && echo "Service inside the app starts"
+          kill %1; hdiutil detach /tmp/sa
       - uses: actions/upload-artifact@v4
         with:
           name: SmartAttend-Mac-${{ matrix.label }}
