@@ -35,11 +35,12 @@ jobs:
 
   mac:
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - os: macos-14        # Apple silicon (M1, M2, M3 ...)
+          - os: macos-latest      # Apple silicon (M1, M2, M3 ...)
             label: Apple-silicon
-          - os: macos-13        # Intel Macs
+          - os: macos-15-intel    # Intel Macs
             label: Intel
     runs-on: ${{ matrix.os }}
     steps:
