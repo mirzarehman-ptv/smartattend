@@ -1,0 +1,38 @@
+{
+  "name": "smartattend",
+  "productName": "SmartAttend",
+  "version": "1.0.0",
+  "description": "PTV attendance: biometric attendance for ZKTeco devices",
+  "author": "PTV",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "electron-builder --mac dmg --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "pk.ptv.smartattend",
+    "productName": "SmartAttend",
+    "directories": { "buildResources": "build", "output": "dist" },
+    "files": ["main.js", "package.json", "build/icon.png"],
+    "extraResources": [{ "from": "../backend/dist/smartattend-server", "to": "server" }],
+    "artifactName": "SmartAttend-${version}-${os}-${arch}.${ext}",
+    "win": { "target": "nsis", "icon": "build/icon.ico" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SmartAttend",
+      "runAfterFinish": true,
+      "artifactName": "SmartAttend-Setup-${version}.${ext}"
+    },
+    "mac": { "target": "dmg", "icon": "build/icon.png", "category": "public.app-category.business", "identity": "-" },
+    "dmg": { "title": "SmartAttend", "artifactName": "SmartAttend-${version}-${arch}.${ext}" }
+  }
+}

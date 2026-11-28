@@ -1,0 +1,871 @@
+"""
+SmartAttend API server.
+
+    python app.py                 -> http://127.0.0.1:8765
+"""
+import json
+import os
+import secrets
+import sys
+import threading
+from datetime import date, datetime, timedelta
+from functools import wraps
+
+from flask import Flask, Response, abort, g, jsonify, request, send_from_directory, session
+
+import writes as W
+from assistant import ask
+from db import (DATA_DIR, SA_TABLES, SCHEMA as S, Database, load_config, reference_names, save_config, schema_check,
+                schema_text, writes_allowed)
+from engine import Engine
+from exports import pdf, xlsx
+from insights import anomalies, device_status
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FRONTEND = os.environ.get("SMARTATTEND_FRONTEND") or os.path.join(os.path.dirname(HERE), "frontend")
+SQL_DIR = os.path.join(os.path.dirname(HERE), "sql")
+if getattr(sys, "frozen", False):
+    FRONTEND = os.path.join(sys._MEIPASS, "frontend")
+    SQL_DIR = os.path.join(sys._MEIPASS, "sql")
+
+app = Flask(__name__, static_folder=None)
+app.config["MAX_CONTENT_LENGTH"] = 26 * 1024 * 1024
+cfg = load_config()
+if not cfg.get("secret_key"):
+    cfg["secret_key"] = secrets.token_hex(32)
+    save_config(cfg)
+app.secret_key = cfg["secret_key"]
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=timedelta(hours=10))
+
+state = {}
+
+
+def connect(c):
+    state["db"] = Database(c)
+    state["engine"] = Engine(state["db"], c)
+    state["insights"] = {}
+    threading.Thread(target=_warm, args=(state["engine"], c), daemon=True).start()
+
+
+def _warm(eng, c):
+    """Work out the last 35 days in the background so the first person to open SmartAttend doesn't wait."""
+    try:
+        d = eng.latest_date()
+        eng.compute(d - timedelta(days=34), d, [])
+        key = (d.isoformat(), None)
+        state["insights"][key] = (datetime.now(), anomalies(eng, d, offline_hours=c.get("device_offline_hours", 24)))
+    except Exception as ex:   # the database may not be reachable yet; pages will load it on demand
+        print("Warm-up skipped:", ex)
+
+
+connect(cfg)
+db = lambda: state["db"]          # noqa: E731
+engine = lambda: state["engine"]  # noqa: E731
+
+
+# ------------------------------------------------------------------ local password store (used only if SA_Passwords is missing)
+def _pw_path():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    return os.path.join(DATA_DIR, "smartattend-passwords.json")
+
+
+class LocalStore(dict):
+    def __init__(self):
+        try:
+            with open(_pw_path(), encoding="utf-8") as f:
+                super().__init__(json.load(f))
+        except (OSError, ValueError):
+            super().__init__()
+
+    def __setitem__(self, k, v):
+        super().__setitem__(k, v)
+        with open(_pw_path(), "w", encoding="utf-8") as f:
+            json.dump(dict(self), f)
+
+
+# ------------------------------------------------------------------ auth
+def current_user():
+    if "user" not in g:
+        g.user = W.load_user(db(), engine(), session["uid"]) if session.get("uid") else None
+    return g.user
+
+
+def login_required(fn):
+    @wraps(fn)
+    def wrap(*a, **kw):
+        if not current_user():
+            return jsonify({"error": "Sign in to continue."}), 401
+        return fn(*a, **kw)
+    return wrap
+
+
+def need(perm):
+    def deco(fn):
+        @wraps(fn)
+        @login_required
+        def wrap(*a, **kw):
+            if perm not in current_user()["perms"]:
+                return jsonify({"error": "Your role does not allow this."}), 403
+            return fn(*a, **kw)
+        return wrap
+    return deco
+
+
+@app.errorhandler(W.WriteError)
+def write_error(e):
+    return jsonify({"error": str(e)}), 400
+
+
+def scope():
+    return current_user()["scope"]
+
+
+def arg_center():
+    sc = scope()
+    if sc:
+        return sc
+    v = request.args.get("center")
+    return int(v) if v and v.lstrip("-").isdigit() else None
+
+
+def arg_date(name="date", default=None):
+    v = request.args.get(name)
+    if v:
+        try:
+            return datetime.strptime(v, "%Y-%m-%d").date()
+        except ValueError:
+            abort(400)
+    return default or engine().latest_date()
+
+
+def arg_month():
+    v = request.args.get("month")
+    ref = engine().latest_date()
+    y, m = map(int, v.split("-")) if v else (ref.year, ref.month)
+    first = date(y, m, 1)
+    nxt = (first + timedelta(days=32)).replace(day=1)
+    last = min(nxt - timedelta(days=1), ref)
+    if last < first:
+        last = nxt - timedelta(days=1)
+    return first, last
+
+
+def paging(rows):
+    page = max(1, int(request.args.get("page") or 1))
+    size = min(1000, max(10, int(request.args.get("size") or 200)))
+    return {"total": len(rows), "page": page, "size": size, "rows": rows[(page - 1) * size: page * size]}
+
+
+@app.post("/api/login")
+def login():
+    body = request.get_json(force=True)
+    uid = W.check_login(db(), (body.get("username") or "").strip(), body.get("password") or "", LocalStore())
+    if not uid:
+        return jsonify({"error": "Username or password is incorrect, or the account is switched off."}), 401
+    session.clear()
+    session.permanent = True
+    session["uid"] = uid
+    g.pop("user", None)
+    return jsonify(me_payload())
+
+
+@app.post("/api/logout")
+def logout():
+    session.clear()
+    return jsonify({"ok": True})
+
+
+def me_payload():
+    u = current_user()
+    ref = engine().ref()
+    return {"id": u["id"], "name": u["name"], "login": u["login"], "role": u["role"], "role_name": u["role_name"],
+            "perms": u["perms"], "center": u["scope"], "center_name": ref["centers"].get(u["scope"]),
+            "station": u["station"], "mode": db().mode, "writes": writes_allowed(cfg) and db().has("SA_AuditLog")}
+
+
+@app.get("/api/me")
+@login_required
+def me():
+    return jsonify(me_payload())
+
+
+@app.get("/api/meta")
+@login_required
+def meta():
+    ref = engine().ref()
+    sc = scope()
+    centers = [{"id": k, "name": v} for k, v in sorted(ref["centers"].items(), key=lambda x: x[1]) if not sc or k == sc]
+    depts = [{"id": d["id"], "name": d["path"], "station": d["station"], "station_name": ref["centers"].get(d["station"], ""),
+              "root": d["id"] == d["station"]} for d in ref["depts"].values() if not sc or d["station"] == sc]
+    depts.sort(key=lambda x: (x["station_name"], not x["root"], x["name"]))
+    return jsonify({"centers": centers, "departments": depts, "latest_date": engine().latest_date().isoformat(),
+                    "today": date.today().isoformat(), "timetables": list(ref["timetables"].values()),
+                    "codes": sorted(ref["codes"].values(), key=lambda x: x["id"]), "quotas": ref["quotas"],
+                    "center_rows": [{"id": k, "name": v} for k, v in ref["center_rows"].items()],
+                    "employee_count": len(engine().filter_employees(center=sc))})
+
+
+# ------------------------------------------------------------------ dashboard
+@app.get("/api/dashboard")
+@login_required
+def dashboard():
+    e = engine()
+    d = arg_date()
+    center = arg_center()
+    emps = e.filter_employees(center=center)
+    start = d - timedelta(days=29)
+    today_rows = e.compute(d, d, emps)
+    iso = d.isoformat()
+    counts = {k: 0 for k in ("present", "late", "absent", "leave", "holiday", "off", "pending")}
+    stations, late_list = {}, []
+    for emp in emps:
+        r = today_rows[emp["pno"]][iso]
+        counts[r["status"]] += 1
+        st = stations.setdefault(emp["center"], {"id": emp["center"], "name": emp["center_name"], "staff": 0, "present": 0, "late": 0,
+                                                 "absent": 0, "leave": 0, "off": 0, "holiday": 0, "pending": 0})
+        st["staff"] += 1
+        st[r["status"]] += 1
+        if r["status"] == "late":
+            late_list.append({"pno": emp["pno"], "name": emp["name"], "center": emp["center_name"], "in": r["in"],
+                              "late_min": r["late_min"], "shift_start": r["shift_start"]})
+    for st in stations.values():
+        exp = st["present"] + st["late"] + st["absent"] + st["leave"]
+        st["expected"] = exp
+        st["rate"] = round(100 * (st["present"] + st["late"]) / exp, 1) if exp else None
+    devs = device_status(e, cfg.get("device_offline_hours", 24))
+    for dv in devs:
+        if dv["center"] in stations:
+            stations[dv["center"]].setdefault("devices", []).append({"serial": dv["serial"], "status": dv["status"]})
+    trend = []
+    for k, c in sorted(e.day_status_counts(start, d, emps).items()):
+        w = c["present"] + c["late"] + c["absent"] + c["leave"]
+        att = c["present"] + c["late"]
+        trend.append({"date": k, "expected": w, "present": c["present"], "late": c["late"], "absent": c["absent"], "leave": c["leave"],
+                      "rate": round(100 * att / w, 1) if w else None, "late_rate": round(100 * c["late"] / att, 1) if att else None})
+    ci = S["CheckInOut"]
+    rec = db().query(f"SELECT {ci['pno']} AS pno, {ci['time']} AS t, {ci['serial']} AS sn, {ci['type']} AS ty FROM {ci['table']} "
+                     f"WHERE {ci['time']} >= ? AND {ci['time']} < ? ORDER BY {ci['time']} DESC",
+                     (db().dt(d), db().dt(datetime.combine(d + timedelta(days=1), datetime.min.time()) + timedelta(hours=6))))
+    pset = {x["pno"] for x in emps}
+    ref = e.ref()
+    recent = []
+    for r in rec:
+        try:
+            p = int(r["pno"])
+        except (TypeError, ValueError):
+            continue
+        if p in pset:
+            emp = ref["employees"][p]
+            recent.append({"pno": p, "name": emp["name"], "center": emp["center_name"], "time": str(r["t"])[11:16],
+                           "device": r["sn"], "manual": str(r["ty"]) == "10"})
+        if len(recent) >= 9:
+            break
+    expected = counts["present"] + counts["late"] + counts["absent"] + counts["leave"]
+    late_list.sort(key=lambda x: -x["late_min"])
+    pending = 0
+    if db().has("SA_Requests"):
+        pending = sum(1 for x in W.list_requests(db(), e, current_user(), status="pending") if x["can_decide"])
+    return jsonify({"date": iso, "counts": counts, "expected": expected, "staff": len(emps),
+                    "rate": round(100 * (counts["present"] + counts["late"]) / expected, 1) if expected else None,
+                    "stations": sorted(stations.values(), key=lambda x: x["name"]), "trend": trend, "recent": recent,
+                    "late": late_list[:8], "pending_approvals": pending,
+                    "devices": {"total": len(devs), "offline": sum(1 for x in devs if x["status"] == "offline")}})
+
+
+@app.get("/api/insights")
+@login_required
+def insights_api():
+    d, c = arg_date(), arg_center()
+    key = (d.isoformat(), c)
+    hit = state["insights"].get(key)
+    if hit and (datetime.now() - hit[0]).total_seconds() < 600:
+        return jsonify(hit[1])
+    res = anomalies(engine(), d, center=c, offline_hours=cfg.get("device_offline_hours", 24))
+    state["insights"][key] = (datetime.now(), res)
+    return jsonify(res)
+
+
+# ------------------------------------------------------------------ daily register
+STATUS_LABEL = {"present": "Present", "late": "Late", "absent": "Absent", "leave": "Leave", "holiday": "Holiday", "off": "Off", "pending": "Not yet"}
+FLAG_LABEL = {"missing_out": "No punch-out", "early_out": "Left early", "overtime": "Overtime", "extra_day": "Worked on off day",
+              "leave_but_present": "Leave + present", "half_day": "Half day", "on_duty": "On duty"}
+
+
+def register_rows(d, center, dept, status, q, manual=False):
+    e = engine()
+    emps = e.filter_employees(center=center, dept=dept, q=q)
+    data = e.compute(d, d, emps)
+    out, counts = [], {}
+    for emp in emps:
+        r = data[emp["pno"]][d.isoformat()]
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+        if r["flags"] or r["notes"]:
+            counts["issues"] = counts.get("issues", 0) + 1
+        if status and r["status"] != status and not (status == "issues" and (r["flags"] or r["notes"])):
+            continue
+        if manual and not r["manual"]:
+            continue
+        out.append({**{k: emp[k] for k in ("pno", "name", "title", "center_name", "dept_name")}, **r})
+    return out, counts
+
+
+@app.get("/api/attendance")
+@login_required
+def attendance():
+    d = arg_date()
+    rows, counts = register_rows(d, arg_center(), request.args.get("dept") or None, request.args.get("status") or None,
+                                 request.args.get("q"), request.args.get("manual") == "1")
+    return jsonify({"date": d.isoformat(), "counts": counts, **paging(rows)})
+
+
+def _flags_text(r):
+    parts = [FLAG_LABEL.get(f, f) for f in r["flags"] if f != "overtime"]
+    if r.get("notes"):
+        parts.append(r["notes"])
+    return ", ".join(parts)
+
+
+def _send(fmt, name, title, sub, cols, data, status_col=None, summary=None):
+    if fmt == "xlsx":
+        body, mime = xlsx(title, sub, cols, data, status_col), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif fmt == "pdf":
+        body, mime = pdf(title, sub, cols, data, status_col, summary), "application/pdf"
+    else:
+        abort(404)
+    return Response(body, mimetype=mime, headers={"Content-Disposition": f'attachment; filename="{name}.{fmt}"'})
+
+
+def _station_label():
+    c = arg_center()
+    return f"  |  {engine().ref()['centers'].get(c)}" if c else "  |  All stations"
+
+
+@app.get("/api/export/attendance.<fmt>")
+@login_required
+def export_attendance(fmt):
+    d = arg_date()
+    rows, _ = register_rows(d, arg_center(), request.args.get("dept") or None, request.args.get("status") or None, request.args.get("q"))
+    cols = ["PNo", "Name", "Designation", "Station", "Department", "Shift", "In", "Out", "Status", "Late (min)", "Overtime (min)", "Notes"]
+    data = [[r["pno"], r["name"], r["title"], r["center_name"], r["dept_name"], r["shift"], r["in"] or "", r["out"] or "",
+             STATUS_LABEL[r["status"]] + (f" ({r['leave_type']})" if r.get("leave_type") and r["status"] == "leave" else ""),
+             r["late_min"] or "", r["ot_min"] or "", _flags_text(r)] for r in rows]
+    return _send(fmt, f"attendance-{d.isoformat()}", "Daily attendance register", d.strftime("%A, %d %B %Y") + _station_label(), cols, data, status_col=8)
+
+
+# ------------------------------------------------------------------ monthly
+SORTS = {"name": lambda x: x["name"], "rate": lambda x: x["attendance_rate"] if x["attendance_rate"] is not None else -1,
+         "late": lambda x: x["late"], "absent": lambda x: x["absent"], "leave": lambda x: x["leave"], "ot": lambda x: x["ot_min"],
+         "missing": lambda x: x["missing_out"], "worked": lambda x: x["worked_min"]}
+STATUS_CODE = {"present": "p", "late": "l", "absent": "a", "leave": "v", "holiday": "h", "off": "o", "pending": "n"}
+
+
+def monthly_rows(first, last, center, dept, q, compact=True):
+    e = engine()
+    emps = e.filter_employees(center=center, dept=dept, q=q)
+    data = e.compute(first, last, emps)
+    out = []
+    for emp in emps:
+        s = e.summarize(data[emp["pno"]])
+        row = {**{k: emp[k] for k in ("pno", "name", "title", "center_name", "dept_name")}, **s}
+        row["days"] = "".join(STATUS_CODE[data[emp["pno"]][k]["status"]] for k in sorted(data[emp["pno"]]))
+        out.append(row)
+    return out
+
+
+@app.get("/api/monthly")
+@login_required
+def monthly():
+    first, last = arg_month()
+    rows = monthly_rows(first, last, arg_center(), request.args.get("dept") or None, request.args.get("q"))
+    key = request.args.get("sort") or "name"
+    rows.sort(key=SORTS.get(key, SORTS["name"]), reverse=request.args.get("dir") == "desc")
+    tot = {k: sum(r[k] for r in rows) for k in ("present", "late", "absent", "leave", "working_days", "ot_min", "late_min")}
+    return jsonify({"from": first.isoformat(), "to": last.isoformat(), "totals": tot, **paging(rows)})
+
+
+def _h(m):
+    return round(m / 60, 2)
+
+
+@app.get("/api/export/monthly.<fmt>")
+@login_required
+def export_monthly(fmt):
+    first, last = arg_month()
+    rows = monthly_rows(first, last, arg_center(), request.args.get("dept") or None, request.args.get("q"))
+    cols = ["PNo", "Name", "Designation", "Station", "Department", "Working days", "Present", "Late", "Absent", "Leave",
+            "Attendance %", "Late (h)", "Overtime (h)", "No punch-out"]
+    data = [[r["pno"], r["name"], r["title"], r["center_name"], r["dept_name"], r["working_days"], r["present"] + r["late"], r["late"],
+             r["absent"], r["leave"], r["attendance_rate"] if r["attendance_rate"] is not None else "", _h(r["late_min"]),
+             _h(r["ot_min"]), r["missing_out"]] for r in rows]
+    sub = f"{first.strftime('%d %b')} to {last.strftime('%d %b %Y')}" + _station_label()
+    return _send(fmt, f"monthly-{first.strftime('%Y-%m')}", "Monthly attendance summary", sub, cols, data)
+
+
+@app.get("/api/export/payroll.<fmt>")
+@login_required
+def export_payroll(fmt):
+    """Overtime for payroll: time worked beyond each day's shift length (all of it on off days and holidays)."""
+    first, last = arg_month()
+    rows = monthly_rows(first, last, arg_center(), request.args.get("dept") or None, request.args.get("q"))
+    leave_types = sorted({k for r in rows for k in r["leave_by_type"]})
+    cols = ["PNo", "Name", "Designation", "Station", "Department", "Working days", "Present", "Absent", *leave_types,
+            "Late days", "Late (h)", "Worked (h)", "Overtime (h)", "On double-pay holidays (h)", "Payable overtime (h)"]
+    data = [[r["pno"], r["name"], r["title"], r["center_name"], r["dept_name"], r["working_days"], r["present"] + r["late"], r["absent"],
+             *[r["leave_by_type"].get(t, 0) for t in leave_types], r["late"], _h(r["late_min"]), _h(r["worked_min"]), _h(r["ot_min"]),
+             _h(r["ot_double_min"]), _h(r["ot_min"] + r["ot_double_min"])] for r in rows]
+    otc = cfg.get("overtime") or {}
+    sub = (f"{first.strftime('%B %Y')}{_station_label()}  |  Overtime = time worked beyond the shift's hours, counted from "
+           f"{otc.get('threshold_min', 30)} minutes" + (f", rounded down to {otc['round_to_min']} minutes" if otc.get("round_to_min") else "")
+           + ". Double-pay holiday hours count twice in the payable column.")
+    return _send(fmt, f"payroll-overtime-{first.strftime('%Y-%m')}", "Overtime for payroll", sub, cols, data)
+
+
+# ------------------------------------------------------------------ employees
+@app.get("/api/employees")
+@login_required
+def employees():
+    e = engine()
+    emps = e.filter_employees(center=arg_center(), dept=request.args.get("dept") or None, q=request.args.get("q"))
+    d = e.latest_date()
+    page = paging(emps)
+    data = e.compute(d - timedelta(days=29), d, page["rows"])
+    out = []
+    for emp in page["rows"]:
+        s = e.summarize(data[emp["pno"]])
+        out.append({**{k: emp[k] for k in ("pno", "name", "title", "center_name", "dept_name", "dept", "tt")},
+                    "shift": e.ref()["timetables"].get(emp["tt"], {}).get("name", "-"),
+                    "rate_30d": s["attendance_rate"], "late_30d": s["late"], "today": data[emp["pno"]][d.isoformat()]["status"]})
+    page["rows"] = out
+    return jsonify({**page, "as_of": d.isoformat()})
+
+
+@app.get("/api/employee/<int:pno>")
+@login_required
+def employee(pno):
+    e = engine()
+    emp = e.ref()["employees"].get(pno)
+    if not emp or not W.can_see(e, current_user(), emp):
+        return jsonify({"error": "Employee not found."}), 404
+    first, last = arg_month()
+    days = e.compute(first, last, [emp])[pno]
+    s = e.summarize(days)
+    ref_d = e.latest_date()
+    hist = e.compute(max(ref_d - timedelta(days=89), e.first_date()), ref_d, [emp])[pno]
+    arrivals = sorted(int(r["in"][:2]) * 60 + int(r["in"][3:]) for r in hist.values() if r["in"] and r["status"] in ("present", "late"))
+    typical = f"{arrivals[len(arrivals)//2]//60:02d}:{arrivals[len(arrivals)//2]%60:02d}" if arrivals else None
+    wl, wn = [0] * 7, [0] * 7
+    for r in hist.values():
+        if r["status"] in ("present", "late"):
+            wd = datetime.strptime(r["date"], "%Y-%m-%d").weekday()
+            wn[wd] += 1
+            wl[wd] += r["status"] == "late"
+    used = e.leave_used(first.year, {pno}).get(pno, {})
+    codes = e.ref()["codes"]
+    balances = [{"code": c, "name": codes[c]["name"], "used": used.get(c, 0), "quota": e.ref()["quotas"].get(c)}
+                for c in sorted(codes) if codes[c]["behaviour"] == "leave"]
+    reqs = W.list_requests(db(), e, current_user(), pno=pno, limit=30) if db().has("SA_Requests") else []
+    return jsonify({"employee": {k: emp[k] for k in ("pno", "name", "title", "center_name", "dept_name", "dept", "tt", "center")},
+                    "shift": e.shift_for(emp, last), "default_shift": emp["tt"], "from": first.isoformat(), "to": last.isoformat(),
+                    "days": list(days.values()), "summary": s, "typical_arrival": typical, "summary_90d": e.summarize(hist),
+                    "weekday_late": [round(100 * l / n) if n else None for l, n in zip(wl, wn)], "balances": balances,
+                    "year": first.year, "requests": reqs})
+
+
+@app.get("/api/export/employee/<int:pno>.<fmt>")
+@login_required
+def export_employee(pno, fmt):
+    e = engine()
+    emp = e.ref()["employees"].get(pno)
+    if not emp or not W.can_see(e, current_user(), emp):
+        abort(404)
+    first, last = arg_month()
+    days = e.compute(first, last, [emp])[pno]
+    s = e.summarize(days)
+    cols = ["Date", "Day", "Shift", "Status", "In", "Out", "Worked", "Late (min)", "Overtime (min)", "Notes"]
+    data = []
+    for r in days.values():
+        dd = datetime.strptime(r["date"], "%Y-%m-%d")
+        data.append([dd.strftime("%d %b"), dd.strftime("%a"), f"{r['shift_start']}-{r['shift_end']}",
+                     STATUS_LABEL[r["status"]] + (f" ({r['leave_type']})" if r.get("leave_type") and r["status"] == "leave" else ""),
+                     r["in"] or "", r["out"] or "", f"{r['worked_min']//60}:{r['worked_min']%60:02d}" if r["worked_min"] else "",
+                     r["late_min"] or "", r["ot_min"] or "", r.get("holiday") or _flags_text(r)])
+    summary = {"Present": s["present"] + s["late"], "Late": s["late"], "Absent": s["absent"], "Leave": s["leave"],
+               "Attendance": f"{s['attendance_rate']}%" if s["attendance_rate"] is not None else "-",
+               "Overtime": f"{s['ot_min']//60}h {s['ot_min']%60}m"}
+    return _send(fmt, f"attendance-{pno}-{first.strftime('%Y-%m')}", f"{emp['name']} ({emp['pno']})",
+                 f"{emp['title']}, {emp['dept_name']}, {emp['center_name']}  |  {first.strftime('%B %Y')}", cols, data, status_col=3, summary=summary)
+
+
+@app.post("/api/employees")
+@need("employees")
+def add_employee():
+    return jsonify(W.save_employee(db(), engine(), cfg, current_user(), request.get_json(force=True), new=True))
+
+
+@app.put("/api/employees/<int:pno>")
+@need("employees")
+def edit_employee(pno):
+    body = request.get_json(force=True)
+    body["pno"] = pno
+    return jsonify(W.save_employee(db(), engine(), cfg, current_user(), body))
+
+
+@app.post("/api/transfer")
+@need("employees")
+def transfer():
+    return jsonify(W.transfer(db(), engine(), cfg, current_user(), request.get_json(force=True)))
+
+
+# ------------------------------------------------------------------ amendments
+@app.get("/api/requests")
+@login_required
+def requests_list():
+    if not db().has("SA_Requests"):
+        return jsonify({"rows": [], "ready": False})
+    rows = W.list_requests(db(), engine(), current_user(), status=request.args.get("status") or None, pno=request.args.get("pno"))
+    return jsonify({"rows": rows, "ready": True})
+
+
+@app.post("/api/requests")
+@login_required
+def requests_create():
+    data = {k: v for k, v in request.form.items()}
+    data["apply_now"] = data.get("apply_now") in ("1", "true", "on")
+    files = [{"name": f.filename or "file", "mime": f.mimetype or "application/octet-stream", "data": f.read()}
+             for f in request.files.getlist("files") if f and f.filename]
+    return jsonify(W.create_request(db(), engine(), cfg, current_user(), data, files))
+
+
+@app.post("/api/requests/<int:rid>/decide")
+@need("approve")
+def requests_decide(rid):
+    body = request.get_json(force=True)
+    return jsonify(W.decide(db(), engine(), cfg, current_user(), rid, bool(body.get("approve")), body.get("note")))
+
+
+@app.post("/api/requests/<int:rid>/undo")
+@need("amend")
+def requests_undo(rid):
+    return jsonify(W.undo(db(), engine(), cfg, current_user(), rid))
+
+
+@app.get("/api/files/<int:fid>")
+@login_required
+def file_get(fid):
+    f = W.read_file(db(), engine(), current_user(), fid)
+    if not f:
+        abort(404)
+    safe = "".join(ch for ch in f["name"] if ch.isalnum() or ch in "._- ") or "file"
+    return Response(f["data"], mimetype=f["mime"] or "application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}"', "X-Content-Type-Options": "nosniff"})
+
+
+# ------------------------------------------------------------------ leave balances
+@app.get("/api/leave-balances")
+@login_required
+def leave_balances():
+    e = engine()
+    year = int(request.args.get("year") or e.latest_date().year)
+    emps = e.filter_employees(center=arg_center(), dept=request.args.get("dept") or None, q=request.args.get("q"))
+    used = e.leave_used(year, {x["pno"] for x in emps})
+    codes = [c for c in sorted(e.ref()["codes"].values(), key=lambda x: x["id"]) if c["behaviour"] == "leave"]
+    rows = [{"pno": x["pno"], "name": x["name"], "title": x["title"], "center_name": x["center_name"], "dept_name": x["dept_name"],
+             "used": {str(c["id"]): used.get(x["pno"], {}).get(c["id"], 0) for c in codes}} for x in emps]
+    key = request.args.get("sort")
+    if key and key.isdigit():
+        rows.sort(key=lambda r: -r["used"].get(key, 0))
+    return jsonify({"year": year, "codes": codes, "quotas": {str(k): v for k, v in e.ref()["quotas"].items()}, **paging(rows)})
+
+
+# ------------------------------------------------------------------ holidays
+@app.get("/api/holidays")
+@login_required
+def holidays():
+    year = int(request.args.get("year") or date.today().year)
+    ref = engine().ref()
+    rows = [h for h in ref["holiday_list"] if h["date"].startswith(str(year))]
+    for h in rows:
+        h["station_names"] = [ref["centers"].get(s, str(s)) for s in h["stations"]]
+    return jsonify({"year": year, "rows": rows})
+
+
+@app.post("/api/holidays")
+@need("holidays")
+def holidays_save():
+    return jsonify(W.save_holiday(db(), engine(), cfg, current_user(), request.get_json(force=True)))
+
+
+@app.delete("/api/holidays/<int:hid>")
+@need("holidays")
+def holidays_delete(hid):
+    return jsonify(W.delete_holiday(db(), engine(), cfg, current_user(), hid))
+
+
+# ------------------------------------------------------------------ shifts and roster
+@app.get("/api/timetables")
+@login_required
+def timetables():
+    ref = engine().ref()
+    counts = {}
+    for emp in ref["employees"].values():
+        counts[emp["tt"]] = counts.get(emp["tt"], 0) + 1
+    return jsonify([{**t, "employees": counts.get(t["id"], 0)} for t in ref["timetables"].values()])
+
+
+@app.post("/api/timetables")
+@need("shifts")
+def timetables_save():
+    return jsonify(W.save_timetable(db(), engine(), cfg, current_user(), request.get_json(force=True)))
+
+
+@app.get("/api/roster")
+@login_required
+def roster():
+    e = engine()
+    first, last = arg_month()
+    nxt = (first + timedelta(days=32)).replace(day=1)
+    dept = request.args.get("dept")
+    if not dept:
+        return jsonify({"rows": [], "month": first.strftime("%Y-%m")})
+    emps = e.filter_employees(center=scope(), dept=int(dept))
+    _, _, us, ds = e._load_range(first, nxt - timedelta(days=1))
+    ref = e.ref()
+    rows = []
+    for emp in emps:
+        segs = us.get((emp["pno"], first.year, first.month), [])
+        rows.append({"pno": emp["pno"], "name": emp["name"], "title": emp["title"], "dept_name": emp["dept_name"],
+                     "default": emp["tt"], "default_name": ref["timetables"].get(emp["tt"], {}).get("name", "-"),
+                     "month_tt": segs[0][2] if segs else None, "segments": len(segs),
+                     "effective": e.shift_for(emp, first, us, ds)["name"]})
+    return jsonify({"month": first.strftime("%Y-%m"), "dept_tt": ds.get((int(dept), first.year, first.month)), "rows": rows})
+
+
+@app.post("/api/roster")
+@need("shifts")
+def roster_save():
+    return jsonify(W.set_roster(db(), engine(), cfg, current_user(), request.get_json(force=True)))
+
+
+# ------------------------------------------------------------------ users, roles, notifications, audit
+@app.get("/api/users")
+@need("users")
+def users():
+    rows, roles = W.list_users(db(), engine())
+    ch = S["Channels"]
+    try:
+        channels = db().query(f"SELECT {ch['id']} AS id, {ch['name']} AS name FROM {ch['table']}")
+    except Exception:
+        channels = []
+    return jsonify({"rows": rows, "roles": [{"id": k, "name": v} for k, v in roles.items()], "channels": channels})
+
+
+@app.post("/api/users")
+@need("users")
+def users_save():
+    return jsonify(W.save_user(db(), engine(), cfg, current_user(), request.get_json(force=True), LocalStore()))
+
+
+@app.get("/api/roles")
+@need("users")
+def roles():
+    return jsonify({"roles": W.roles_with_perms(db()), "permissions": W.PERMISSIONS})
+
+
+@app.post("/api/roles")
+@need("users")
+def roles_save():
+    return jsonify(W.save_role(db(), engine(), cfg, current_user(), request.get_json(force=True)))
+
+
+@app.get("/api/notifications")
+@login_required
+def notifications():
+    return jsonify(W.my_notifications(db(), current_user()))
+
+
+@app.post("/api/notifications/<nid>/read")
+@login_required
+def notifications_read(nid):
+    W.ack_notification(db(), current_user(), nid if nid == "all" else int(nid))
+    return jsonify({"ok": True})
+
+
+@app.get("/api/audit")
+@need("audit")
+def audit():
+    if not db().has("SA_AuditLog"):
+        return jsonify({"rows": [], "ready": False})
+    a = request.args
+    return jsonify({"rows": W.audit_log(db(), a.get("q"), a.get("user"), a.get("entity"), a.get("from"), a.get("to")), "ready": True})
+
+
+# ------------------------------------------------------------------ devices & assistant
+@app.get("/api/devices")
+@login_required
+def devices():
+    sc = scope()
+    return jsonify([d for d in device_status(engine(), cfg.get("device_offline_hours", 24)) if not sc or d["center"] == sc])
+
+
+@app.post("/api/ask")
+@login_required
+def ask_api():
+    q = (request.get_json(force=True).get("question") or "").strip()[:500]
+    if not q:
+        return jsonify({"error": "Type a question first."}), 400
+    return jsonify(ask(q, engine(), cfg, scope()))
+
+
+# ------------------------------------------------------------------ settings
+def _public_cfg():
+    c = load_config()
+    return {"mode": c["mode"], "device_offline_hours": c.get("device_offline_hours", 24),
+            "sqlserver": {**c["sqlserver"], "password": "********" if c["sqlserver"].get("password") else ""},
+            "ai": {"model": c["ai"].get("model"), "has_key": bool(c["ai"].get("anthropic_api_key"))},
+            "allow_writes": writes_allowed(c), "overtime": c.get("overtime"), "leave_quota": c.get("leave_quota") or {},
+            "code_behaviour": c.get("code_behaviour") or {}, "offday_convention": c.get("offday_convention", "sun1"),
+            "sa_tables": {t: db().has(t) for t in SA_TABLES} if c["mode"] == db().mode else None}
+
+
+@app.get("/api/settings")
+@need("settings")
+def get_settings():
+    return jsonify(_public_cfg())
+
+
+def _merge(body):
+    c = load_config()
+    if "mode" in body:
+        c["mode"] = "sqlserver" if body["mode"] == "sqlserver" else "demo"
+    ss = body.get("sqlserver") or {}
+    for k in ("server", "database", "user", "driver"):
+        if k in ss:
+            c["sqlserver"][k] = str(ss[k]).strip()
+    if "trusted" in ss:
+        c["sqlserver"]["trusted"] = bool(ss["trusted"])
+    if ss.get("password") and ss["password"] != "********":
+        c["sqlserver"]["password"] = ss["password"]
+    ai = body.get("ai") or {}
+    if ai.get("anthropic_api_key"):
+        c["ai"]["anthropic_api_key"] = ai["anthropic_api_key"].strip()
+    if ai.get("model"):
+        c["ai"]["model"] = ai["model"].strip()
+    if body.get("device_offline_hours"):
+        c["device_offline_hours"] = max(1, int(body["device_offline_hours"]))
+    if "allow_writes" in body:
+        c["allow_writes"] = bool(body["allow_writes"])
+    if isinstance(body.get("overtime"), dict):
+        c["overtime"] = {"threshold_min": max(0, int(body["overtime"].get("threshold_min") or 0)),
+                         "round_to_min": max(0, int(body["overtime"].get("round_to_min") or 0))}
+    if isinstance(body.get("leave_quota"), dict):
+        c["leave_quota"] = {k: int(v) for k, v in body["leave_quota"].items() if str(v).strip().isdigit()}
+    if isinstance(body.get("code_behaviour"), dict):
+        c["code_behaviour"] = {k: v for k, v in body["code_behaviour"].items()
+                               if v in ("leave", "absent", "off", "overtime", "halfday", "duty", "times")}
+    if body.get("offday_convention") in ("sun1", "mon0"):
+        c["offday_convention"] = body["offday_convention"]
+    return c
+
+
+@app.post("/api/settings/test")
+@need("settings")
+def test_settings():
+    c = _merge(request.get_json(force=True))
+    try:
+        d = Database(c)
+        d.test()
+        n = d.query(f"SELECT COUNT(*) AS n FROM {S['Employe']['table']}")[0]["n"]
+        return jsonify({"ok": True, "message": f"Connected. {n} employees found."})
+    except ModuleNotFoundError:
+        return jsonify({"ok": False, "message": "The SQL Server driver for Python is missing. Close SmartAttend and run Start SmartAttend again."})
+    except RuntimeError as ex:
+        return jsonify({"ok": False, "message": str(ex)})
+    except Exception as ex:
+        return jsonify({"ok": False, "message": f"Could not connect: {ex}"})
+
+
+@app.post("/api/settings/schema")
+@need("settings")
+def check_schema():
+    c = _merge(request.get_json(force=True))
+    try:
+        d = Database(c)
+        report, real, sa = schema_check(d)
+        refs = reference_names(d)
+    except ModuleNotFoundError:
+        return jsonify({"ok": False, "message": "The SQL Server driver for Python is missing."})
+    except Exception as ex:
+        return jsonify({"ok": False, "message": f"Could not read the database structure: {ex}"})
+    missing = sum(1 for r in report for x in r["columns"] if not x["found"] and x.get("note") == "required") + \
+        sum(1 for r in report if not r["found"] and r["note"] == "required")
+    return jsonify({"ok": True, "report": report, "tables": len(real), "missing": missing, "sa": sa,
+                    "text": schema_text(real, report, sa, refs)})
+
+
+@app.post("/api/settings/create-tables")
+@need("settings")
+def create_tables():
+    c = _merge(request.get_json(force=True))
+    d = Database(c)
+    if not d.sqlserver:
+        return jsonify({"ok": True, "message": "The demo database already has them."})
+    with open(os.path.join(SQL_DIR, "smartattend-tables.sql"), encoding="utf-8") as f:
+        script = f.read()
+    stmts = [s.strip() for s in script.split("IF OBJECT_ID") if s.strip() and not s.strip().startswith("--")]
+    try:
+        with d.tx() as cur:
+            for s in stmts:
+                cur.execute("IF OBJECT_ID" + s)
+        return jsonify({"ok": True, "message": "SmartAttend tables are ready."})
+    except Exception as ex:
+        return jsonify({"ok": False, "message": f"Could not create the tables ({ex}). Ask IT to run sql/smartattend-tables.sql on the server."})
+
+
+@app.post("/api/settings")
+@need("settings")
+def save_settings():
+    global cfg
+    c = _merge(request.get_json(force=True))
+    save_config(c)
+    cfg = c
+    connect(c)
+    return jsonify(_public_cfg())
+
+
+@app.post("/api/password")
+@login_required
+def change_password():
+    W.change_own_password(db(), cfg, current_user(), request.get_json(force=True).get("new_password", ""), LocalStore())
+    return jsonify({"ok": True})
+
+
+# ------------------------------------------------------------------ frontend
+@app.get("/")
+def index():
+    return send_from_directory(FRONTEND, "index.html")
+
+
+@app.get("/<path:p>")
+def static_files(p):
+    if p.startswith("api/"):
+        abort(404)
+    return send_from_directory(FRONTEND, p)
+
+
+def serve(port):
+    try:
+        from waitress import serve as wserve      # production server, handles many users at once
+        print("Using waitress")
+        wserve(app, host=os.environ.get("SMARTATTEND_HOST", "127.0.0.1"), port=port, threads=12)
+    except ImportError:
+        app.run(host=os.environ.get("SMARTATTEND_HOST", "127.0.0.1"), port=port, threaded=True)
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("SMARTATTEND_PORT", "8765"))
+    print(f"SmartAttend running on http://127.0.0.1:{port}")
+    if os.environ.get("SMARTATTEND_OPEN_BROWSER") == "1":
+        import threading
+        import webbrowser
+        threading.Timer(1.5, lambda: webbrowser.open(f"http://127.0.0.1:{port}")).start()
+    serve(port)

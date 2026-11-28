@@ -1,0 +1,80 @@
+# Builds the SmartAttend installers on GitHub's own Windows and Mac machines.
+#   Every push      -> installers appear under the run's "Artifacts"
+#   A tag like v1.0 -> they are also published on the repository's Releases page
+name: Build installers
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Build the SmartAttend service
+        working-directory: backend
+        run: |
+          pip install -r requirements.txt pyinstaller
+          pyinstaller --noconfirm --onedir --name smartattend-server --add-data "../frontend;frontend" --add-data "../sql;sql" --hidden-import pyodbc --hidden-import waitress --hidden-import seed_demo app.py
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: Build the Windows installer
+        working-directory: desktop
+        run: |
+          npm install
+          npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartAttend-Windows
+          path: desktop/dist/SmartAttend-Setup-*.exe
+
+  mac:
+    strategy:
+      matrix:
+        include:
+          - os: macos-14        # Apple silicon (M1, M2, M3 ...)
+            label: Apple-silicon
+          - os: macos-13        # Intel Macs
+            label: Intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Build the SmartAttend service (with its own SQL Server driver)
+        working-directory: backend
+        run: |
+          pip install flask waitress openpyxl reportlab pymssql pyinstaller
+          pyinstaller --noconfirm --onedir --name smartattend-server --add-data "../frontend:frontend" --add-data "../sql:sql" --hidden-import pymssql --hidden-import waitress --hidden-import seed_demo app.py
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: Build the Mac disk image
+        working-directory: desktop
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+        run: |
+          npm install
+          npm run dist:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartAttend-Mac-${{ matrix.label }}
+          path: desktop/dist/*.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          body: |
+            Windows: download SmartAttend-Setup and double-click it. If Windows shows "Windows protected your PC", click More info, then Run anyway.
+            Mac: download the arm64 file for Apple silicon Macs or the x64 file for Intel Macs, open it and drag SmartAttend to Applications. The first time, right-click SmartAttend and choose Open.

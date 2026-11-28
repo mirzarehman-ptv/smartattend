@@ -1,0 +1,50 @@
+SMARTATTEND - INSTALL KARNE KA TAREEQA
+=====================================
+
+Sirf ek dafa (pehli baar):
+
+1. Python install karein
+   - "Start SmartAttend" par double-click karein. Agar Python nahi hai to
+     download page khud khul jayega.
+   - Python 3.13 download karein aur chalayein.
+   - Pehli screen par neeche "Add python.exe to PATH" par TICK zaroor lagayein.
+   - "Install Now" dabayein aur khatam hone ka intezar karein.
+
+2. "Start SmartAttend" par dobara double-click karein
+   - Pehli dafa 1-2 minute lagenge (internet chahiye).
+   - Desktop par SmartAttend ka icon ban jayega.
+   - Browser khud khulega.
+
+3. Login
+   - Username: admin     Password: admin123
+
+Roz ka istemal:
+   - Desktop par SmartAttend icon par double-click karein.
+   - Kali window khuli rehne dein. Band karne se SmartAttend band ho jata hai.
+
+Asal data (SQL Server 192.168.27.31) se jorna:
+   - Upar right corner mein apne naam ke gol nishan par click karein, phir Settings.
+   - "SQL Server (Biometric)" chunein.
+   - Username aur password likhein (jo purane software mein lagta hai).
+   - "Test connection" dabayein, phir "Check database structure".
+   - "Download structure report" se jo file bane, wo bhej dein.
+   - Sab theek ho to "Save and reconnect" dabayein.
+
+Changes (chutti, haath wali attendance, shift, holidays) chalu karna:
+   - Pehle IT se server par yeh teen files chalwayein (folder "sql" mein hain):
+     readonly-login.sql, smartattend-tables.sql, write-access.sql
+   - Settings mein "Check database structure" sab "Matches" dikhaye.
+   - "Day codes" list check karein ke har code ka matlab sahi hai.
+   - "Allow SmartAttend to write to the database" par tick lagayein aur
+     "Save settings" dabayein.
+   - Is ke baad purana aur naya software dono ek hi data dikhayenge.
+
+Masla ho to: kali window ki tasveer (screenshot) bhej dein.
+
+MAC PAR:
+   - Asaan tareeqa: office ke Windows PC par "scripts\run-server.bat" chalayein.
+     Phir Mac (ya kisi bhi computer) ke browser mein kholein: http://<us PC ka IP>:8765
+     Mac par kuch install nahi karna parta.
+   - Mac par khud chalana ho: "Start SmartAttend (Mac).command" par right-click > Open.
+     Demo data foran chalega. Asal SQL Server se jorne ke liye Mac par Microsoft ka
+     "ODBC Driver 18 for SQL Server" install karna hoga (IT kar sakta hai).

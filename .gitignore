@@ -1,0 +1,7 @@
+backend/data/
+backend/build/
+backend/dist/
+backend/*.spec
+__pycache__/
+desktop/node_modules/
+desktop/dist/
