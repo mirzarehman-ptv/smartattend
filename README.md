@@ -10,7 +10,9 @@ can run side by side during the switch-over.
 | Area | What you get |
 |---|---|
 | Overview | Attendance for the day, the PTV network map (stations grouped by city, Islamabad as HQ), station ranking, 30-day trend, late arrivals, recent punches, approvals waiting |
-| Daily register / Monthly | Everyone's status for a date or month, with filters and paging. Excel and PDF export, plus an **overtime-for-payroll** export |
+| Search (top bar) | Type a name or personal number on any page: matching staff appear with their attendance on the chosen date |
+| Attendance search | One day or a date range; name/PNo; station, department, shift; "came in after" any time you choose (with 09:00, 09:15, 09:30, 10:00 shortcuts); "left before"; attendance not marked, late, leave, no punch-out. Excel and PDF of exactly what is on screen |
+| Monthly | Everyone's month with a day-by-day strip, sorting and paging. Excel and PDF, plus an **overtime-for-payroll** export |
 | Employees | Profile with calendar, leave balance, habits and amendments. Add, edit and transfer employees |
 | Amendments | Leave, missing punches, mark absent/overtime, ignore duty, half day, official duty. Attach the signed form. Make directly (with the approving department head's name) or send for approval |
 | Planning | Leave balances (casual leave limit of 21), shifts and monthly rosters, gazetted holidays by station, devices |

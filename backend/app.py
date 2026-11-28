@@ -286,36 +286,86 @@ def insights_api():
 
 
 # ------------------------------------------------------------------ daily register
-STATUS_LABEL = {"present": "Present", "late": "Late", "absent": "Absent", "leave": "Leave", "holiday": "Holiday", "off": "Off", "pending": "Not yet"}
+STATUS_LABEL = {"present": "Present", "late": "Late", "absent": "Not marked", "missing_out": "No punch-out", "issues": "Needs a look", "leave": "Leave", "holiday": "Holiday", "off": "Off", "pending": "Not yet"}
 FLAG_LABEL = {"missing_out": "No punch-out", "early_out": "Left early", "overtime": "Overtime", "extra_day": "Worked on off day",
               "leave_but_present": "Leave + present", "half_day": "Half day", "on_duty": "On duty"}
 
 
-def register_rows(d, center, dept, status, q, manual=False):
+def _hhmm(v):
+    v = (v or "").strip()
+    if len(v) >= 4 and ":" in v:
+        h, m = v.split(":")[:2]
+        if h.isdigit() and m.isdigit() and int(h) < 24 and int(m) < 60:
+            return f"{int(h):02d}:{int(m):02d}"
+    return None
+
+
+def register_args():
+    """Filters shared by the attendance search screen and its exports."""
+    a = request.args
+    d1 = arg_date()
+    d2 = arg_date("to", d1) if a.get("to") else d1
+    if d2 < d1:
+        d1, d2 = d2, d1
+    if (d2 - d1).days > 30:
+        d2 = d1 + timedelta(days=30)
+    return {"d1": d1, "d2": d2, "center": arg_center(), "dept": a.get("dept") or None, "status": a.get("status") or None,
+            "q": a.get("q"), "after": _hhmm(a.get("after")), "before": _hhmm(a.get("before")),
+            "manual": a.get("manual") == "1", "sort": a.get("sort") or "name",
+            "shift": engine().ref()["timetables"].get(int(a["tt"]), {}).get("name") if (a.get("tt") or "").isdigit() else None}
+
+
+def register_rows(f):
+    """One row per person per day, filtered. Counts are worked out before the status filter so the chips show totals."""
     e = engine()
-    emps = e.filter_employees(center=center, dept=dept, q=q)
-    data = e.compute(d, d, emps)
+    emps = e.filter_employees(center=f["center"], dept=f["dept"], q=f["q"])
+    data = e.compute(f["d1"], f["d2"], emps)
     out, counts = [], {}
+    st = f["status"]
     for emp in emps:
-        r = data[emp["pno"]][d.isoformat()]
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
-        if r["flags"] or r["notes"]:
-            counts["issues"] = counts.get("issues", 0) + 1
-        if status and r["status"] != status and not (status == "issues" and (r["flags"] or r["notes"])):
-            continue
-        if manual and not r["manual"]:
-            continue
-        out.append({**{k: emp[k] for k in ("pno", "name", "title", "center_name", "dept_name")}, **r})
+        for iso in sorted(data[emp["pno"]]):
+            r = data[emp["pno"]][iso]
+            if f["shift"] and r["shift"] != f["shift"]:
+                continue
+            if f["after"] and not (r["in"] and r["in"] > f["after"]):
+                continue
+            if f["before"] and not (r["out"] and r["out"] < f["before"]):
+                continue
+            if f["manual"] and not r["manual"]:
+                continue
+            counts[r["status"]] = counts.get(r["status"], 0) + 1
+            if "missing_out" in r["flags"]:
+                counts["missing_out"] = counts.get("missing_out", 0) + 1
+            if r["flags"] or r["notes"]:
+                counts["issues"] = counts.get("issues", 0) + 1
+            counts["all"] = counts.get("all", 0) + 1
+            if st == "issues" and not (r["flags"] or r["notes"]):
+                continue
+            if st == "missing_out" and "missing_out" not in r["flags"]:
+                continue
+            if st and st not in ("issues", "missing_out") and r["status"] != st:
+                continue
+            out.append({**{k: emp[k] for k in ("pno", "name", "title", "center_name", "dept_name")}, **r})
+    srt = f["sort"]
+    if srt == "in_desc":
+        out.sort(key=lambda r: (r["in"] or ""), reverse=True)
+    elif srt == "in_asc":
+        out.sort(key=lambda r: (r["in"] or "99"))
+    elif srt == "late":
+        out.sort(key=lambda r: -r["late_min"])
+    elif srt == "out_asc":
+        out.sort(key=lambda r: (r["out"] or "99"))
+    elif srt == "date":
+        out.sort(key=lambda r: (r["date"], r["name"]))
     return out, counts
 
 
 @app.get("/api/attendance")
 @login_required
 def attendance():
-    d = arg_date()
-    rows, counts = register_rows(d, arg_center(), request.args.get("dept") or None, request.args.get("status") or None,
-                                 request.args.get("q"), request.args.get("manual") == "1")
-    return jsonify({"date": d.isoformat(), "counts": counts, **paging(rows)})
+    f = register_args()
+    rows, counts = register_rows(f)
+    return jsonify({"date": f["d1"].isoformat(), "to": f["d2"].isoformat(), "counts": counts, **paging(rows)})
 
 
 def _flags_text(r):
@@ -343,13 +393,19 @@ def _station_label():
 @app.get("/api/export/attendance.<fmt>")
 @login_required
 def export_attendance(fmt):
-    d = arg_date()
-    rows, _ = register_rows(d, arg_center(), request.args.get("dept") or None, request.args.get("status") or None, request.args.get("q"))
-    cols = ["PNo", "Name", "Designation", "Station", "Department", "Shift", "In", "Out", "Status", "Late (min)", "Overtime (min)", "Notes"]
-    data = [[r["pno"], r["name"], r["title"], r["center_name"], r["dept_name"], r["shift"], r["in"] or "", r["out"] or "",
-             STATUS_LABEL[r["status"]] + (f" ({r['leave_type']})" if r.get("leave_type") and r["status"] == "leave" else ""),
+    f = register_args()
+    rows, _ = register_rows(f)
+    rng = f["d1"] != f["d2"]
+    cols = (["Date"] if rng else []) + ["PNo", "Name", "Designation", "Station", "Department", "Shift", "In", "Out", "Status",
+                                        "Late (min)", "Overtime (min)", "Notes"]
+    data = [([r["date"]] if rng else []) + [r["pno"], r["name"], r["title"], r["center_name"], r["dept_name"], r["shift"], r["in"] or "",
+             r["out"] or "", STATUS_LABEL[r["status"]] + (f" ({r['leave_type']})" if r.get("leave_type") and r["status"] == "leave" else ""),
              r["late_min"] or "", r["ot_min"] or "", _flags_text(r)] for r in rows]
-    return _send(fmt, f"attendance-{d.isoformat()}", "Daily attendance register", d.strftime("%A, %d %B %Y") + _station_label(), cols, data, status_col=8)
+    when = f["d1"].strftime("%A, %d %B %Y") if not rng else f"{f['d1'].strftime('%d %b')} to {f['d2'].strftime('%d %b %Y')}"
+    extra = "".join([f"  |  {f['shift']}" if f["shift"] else "", f"  |  came after {f['after']}" if f["after"] else "", f"  |  left before {f['before']}" if f["before"] else "",
+                     f"  |  {STATUS_LABEL.get(f['status'], f['status'])}" if f["status"] else "", f"  |  search: {f['q']}" if f["q"] else ""])
+    name = f"attendance-{f['d1'].isoformat()}" + (f"-to-{f['d2'].isoformat()}" if rng else "")
+    return _send(fmt, name, "Attendance", when + _station_label() + extra, cols, data, status_col=9 if rng else 8)
 
 
 # ------------------------------------------------------------------ monthly
@@ -437,6 +493,33 @@ def employees():
                     "rate_30d": s["attendance_rate"], "late_30d": s["late"], "today": data[emp["pno"]][d.isoformat()]["status"]})
     page["rows"] = out
     return jsonify({**page, "as_of": d.isoformat()})
+
+
+@app.get("/api/search")
+@login_required
+def search():
+    """Quick search by name or personal number, with each person's attendance on the chosen date."""
+    e = engine()
+    q = (request.args.get("q") or "").strip()
+    if len(q) < 1:
+        return jsonify({"rows": [], "date": None, "total": 0})
+    d = arg_date()
+    emps = e.filter_employees(center=scope(), q=q)
+    ql = q.lower()
+
+    def rank(x):
+        p = str(x["pno"])
+        return (0 if p == q else 1 if p.startswith(q) else 2 if x["name"].lower().startswith(ql) else
+                3 if any(w.startswith(ql) for w in x["name"].lower().split()) else 4, x["name"])
+    emps.sort(key=rank)
+    top = emps[:8]
+    rows = e.compute(d, d, top)
+    out = []
+    for x in top:
+        r = rows[x["pno"]][d.isoformat()]
+        out.append({**{k: x[k] for k in ("pno", "name", "title", "center_name", "dept_name")},
+                    **{k: r[k] for k in ("status", "in", "out", "late_min", "ot_min", "leave_type", "shift_start", "shift_end", "holiday")}})
+    return jsonify({"rows": out, "date": d.isoformat(), "total": len(emps)})
 
 
 @app.get("/api/employee/<int:pno>")

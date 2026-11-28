@@ -18,7 +18,7 @@ URDU_HINTS = ["kaun", "kitne", "kitna", "kya", "aaj", "kal", "mahine", "hafte", 
               "dair", "der ", "chutti", "chhutti", "hazir", "haazir", "nahi", "batao", "dikhao", "wala", "kis",
               "koi", "ajeeb", "mein", " hai", "aaye", "hazri", "konsi", "kaunsi", "ki "]
 
-INTENTS = ["late_top", "absent_list", "summary", "overtime_top", "devices", "employee", "leave_list",
+INTENTS = ["came_after", "late_top", "absent_list", "summary", "overtime_top", "devices", "employee", "leave_list",
            "insights", "missing_out", "help"]
 
 
@@ -100,7 +100,10 @@ def rule_plan(q, engine):
     pm = re.search(r"\b(\d{4,6})\b", ql)
     if pm and int(pm.group(1)) in engine.ref()["employees"]:
         plan["employee"] = int(pm.group(1))
-    if any(w in ql for w in ["device", "machine", "offline", "online", "band hai", "scanner"]):
+    tm = re.search(r"\b(\d{1,2})[:.](\d{2})\b", ql)
+    if tm and any(w in ql for w in ["baad", " bad ", "after", "later than", "ke bad", "se der"]) and int(tm.group(1)) < 24:
+        plan["intent"], plan["time"] = "came_after", f"{int(tm.group(1)):02d}:{tm.group(2)}"
+    elif any(w in ql for w in ["device", "machine", "offline", "online", "band hai", "scanner"]):
         plan["intent"] = "devices"
     elif any(w in ql for w in ["proxy", "anomal", "unusual", "suspicious", "masla", "problem", "issue", "insight", "ajeeb"]):
         plan["intent"] = "insights"
@@ -271,6 +274,16 @@ def answer(q, engine, cfg, scope_center=None):
 
     data = engine.compute(d1, d2, emps)
     lim = max(1, min(plan.get("limit") or 10, 100))
+
+    if intent == "came_after" and plan.get("time"):
+        t = plan["time"]
+        rows = sorted([(r["date"], e, r) for e in emps for r in data[e["pno"]].values() if r["in"] and r["in"] > t],
+                      key=lambda x: (x[0], x[2]["in"]), reverse=True)
+        res["answer"] = (f"{plabel}{where_ur} {len(rows)} log {t} ke baad aaye." if ur else f"{len(rows)} arrivals after {t}{where}, {plabel}.")
+        res["table"] = {"columns": ["Date", "PNo", "Name", "Station", "Shift starts", "Came in"],
+                        "rows": [[dd, e["pno"], e["name"], e["center_name"], r["shift_start"], r["in"]] for dd, e, r in rows[:300]]}
+        res["link"] = f"#/attendance?date={d1.isoformat()}" + (f"&to={d2.isoformat()}" if d2 != d1 else "") + f"&after={t}&sort=in_desc" + (f"&center={one}" if one else "")
+        return res
 
     if intent in ("late_top", "overtime_top", "missing_out", "leave_list"):
         key = {"late_top": "late", "overtime_top": "ot_min", "missing_out": "missing_out", "leave_list": "leave"}[intent]

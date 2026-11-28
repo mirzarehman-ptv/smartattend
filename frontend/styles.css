@@ -436,7 +436,7 @@ table.data td.name small { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
-@media (max-width: 1640px) {
+@media (max-width: 1760px) {
   .user-chip .nm { display: none; }
   .user-chip { padding: 4px; }
   .ask-btn { min-width: 0; }
@@ -544,3 +544,48 @@ td .btn { height: 30px; padding: 0 10px; font-size: 12.5px; }
   .hero { grid-template-columns: 420px 1fr; min-height: 540px; }
   .grid-2 { grid-template-columns: 1.6fr 1fr; }
 }
+
+/* ---------- search ---------- */
+.gsearch { position: relative; display: flex; align-items: center; }
+.gsearch .gs-icon { position: absolute; left: 11px; color: var(--faint); display: flex; pointer-events: none; }
+.gsearch .gs-icon svg { width: 16px; height: 16px; }
+.gsearch .input { padding-left: 34px; width: 250px; background: var(--panel); }
+.gsearch kbd { position: absolute; right: 9px; font: 11px var(--font); border: 1px solid var(--line); border-radius: 5px; padding: 0 6px; color: var(--faint); pointer-events: none; }
+.gsearch .input:focus + kbd, .gsearch .input:not(:placeholder-shown) + kbd { display: none; }
+.gsearch.big .input { width: 380px; height: 40px; font-size: 14.5px; }
+.gsearch input[type=search]::-webkit-search-cancel-button { filter: grayscale(1); }
+.gs-panel { position: absolute; top: calc(100% + 8px); right: 0; width: 520px; max-width: calc(100vw - 24px); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); z-index: 25; overflow: hidden; }
+.gs-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.gs-head .input { height: 30px; }
+.gs-row { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; width: 100%; padding: 10px 14px; border-bottom: 1px solid var(--line-2); }
+.gs-row[aria-selected="true"] { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--bronze); }
+.gs-who b { display: block; font-weight: 600; }
+.gs-who small { color: var(--muted); font-size: 12px; }
+.gs-st { font-size: 12.5px; text-align: right; white-space: nowrap; }
+.gs-all { display: block; padding: 10px 14px; font-size: 13px; font-weight: 600; }
+@media (max-width: 1640px) { .gsearch .input { width: 210px; } .gsearch kbd { display: none; } }
+@media (max-width: 1180px) { .gsearch:not(.big) { display: none; } }
+@media (max-width: 760px) { .gsearch.big .input { width: 100%; } .gsearch.big { flex: 1; } }
+
+/* ---------- search (v4) ---------- */
+.searchbox { position: relative; display: flex; align-items: center; }
+.searchbox svg { position: absolute; left: 11px; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
+.searchbox .input { padding-left: 34px; width: 100%; }
+.filters { padding: 16px 18px 14px; display: flex; flex-direction: column; gap: 12px; }
+.frow { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.frow .field { min-width: 150px; }
+.frow .grow2 { flex: 1 1 280px; }
+.frow .grow2 .input { height: 40px; font-size: 15px; }
+.datepair, .timepick { display: flex; gap: 6px; align-items: center; }
+.chip.sm { height: 30px; padding: 0 10px; font-size: 12.5px; font-family: var(--font-display); }
+.result-head { padding: 12px 16px; border-bottom: 1px solid var(--line-2); color: var(--muted); }
+.result-head b { color: var(--text); font-family: var(--font-display); font-size: 16px; }
+/* keep the top bar on one line at every common screen width */
+@media (max-width: 2000px) { .ask-btn kbd { display: none; } .gsearch .input { width: 220px; } }
+@media (max-width: 1600px) {
+  .clock { display: none; }
+  .nav a, .nav-drop > button { padding: 0 10px; }
+  .nav a[aria-current="page"]::after, .nav-drop > button[aria-current="page"]::after { left: 10px; right: 10px; }
+  .gsearch .input { width: 170px; }
+}
+@media (max-width: 1420px) { .demo-pill { display: none; } .gsearch .input { width: 140px; } }

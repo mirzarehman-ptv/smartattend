@@ -19,7 +19,7 @@
   const STATUS = {
     present: { label: "Present", color: "var(--present)" },
     late: { label: "Late", color: "var(--late)" },
-    absent: { label: "Absent", color: "var(--absent)" },
+    absent: { label: "Not marked", color: "var(--absent)" },
     leave: { label: "Leave", color: "var(--leave)" },
     holiday: { label: "Holiday", color: "var(--holiday)" },
     off: { label: "Off", color: "var(--off)" },
@@ -127,7 +127,7 @@
   // ------------------------------------------------------------ shell
   const NAV = [
     ["dashboard", "Overview", ICON.dash],
-    ["attendance", "Daily register", ICON.register],
+    ["attendance", "Attendance", ICON.search],
     ["monthly", "Monthly", ICON.month],
     ["employees", "Employees", ICON.people],
     ["requests", "Amendments", ICON.edit],
@@ -155,6 +155,11 @@
         <div class="top-right">
           ${m.mode === "demo" ? `<span class="demo-pill" title="Showing sample data. Connect the Biometric database in Settings.">Demo data</span>` : ""}
           <div class="clock" aria-hidden="true"><b id="clk"></b><span id="clkd"></span></div>
+          <div class="gsearch" role="search">
+            <span class="gs-icon" aria-hidden="true">${ICON.search}</span>
+            <input class="input" id="gsIn" type="search" placeholder="Name or PNo" aria-label="Search staff by name or personal number" autocomplete="off" aria-expanded="false" aria-controls="gsPanel">
+            <kbd>/</kbd>
+          </div>
           <button class="btn ask-btn" type="button" data-ask>${ICON.spark}<span class="ask-label">Ask about attendance</span><kbd>Ctrl K</kbd></button>
           <button class="btn btn-icon btn-ghost bell" type="button" id="bellBtn" aria-label="Notifications">${ICON.bell}<span class="badge" id="bellBadge" hidden></span></button>
           <button class="user-chip" type="button" id="userBtn" aria-haspopup="menu" aria-expanded="false"><span class="av">${esc(initials(m.name || "U"))}</span><span class="nm">${esc(m.name)}<small>${esc(m.role_name)} · ${m.center_name ? esc(m.center_name) : "All stations"}</small></span></button>
@@ -211,6 +216,7 @@
     };
     document.addEventListener("click", (e) => { if (!e.target.closest(".menu,.drop,.notes,.modal-back")) closeAll(); });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); });
+    wireGlobalSearch();
     const tick = () => {
       const n = new Date(), c = $("#clk"); if (!c) return;
       c.textContent = n.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -224,6 +230,59 @@
     };
     clearInterval(noteTimer); poll(); noteTimer = setInterval(poll, 60000);
   }
+  // ------------------------------------------------------------ search box in the top bar
+  function wireGlobalSearch() {
+    const inp = $("#gsIn"); if (!inp) return;
+    let panel = null, rows = [], sel = -1, t, date = null;
+    const pageDate = () => { const r = route(); return r.params.date || (r.name === "employee" ? null : null) || state.meta.latest_date; };
+    const close = () => { if (panel) panel.remove(); panel = null; inp.setAttribute("aria-expanded", "false"); };
+    const statusLine = (x) => {
+      if (x.status === "late") return `<span class="status st-late">Late</span> <b>${x.in}</b> <span class="muted">(${x.late_min} min after ${x.shift_start})</span>${x.out ? ` <span class="muted">· out ${x.out}</span>` : ""}`;
+      if (x.status === "present") return `<span class="status st-present">Present</span> <b>${x.in}</b>${x.out ? ` <span class="muted">– ${x.out}</span>` : ` <span class="muted">· no punch-out</span>`}`;
+      if (x.status === "absent") return `<span class="status st-absent">Not marked</span> <span class="muted">no punch, no leave</span>`;
+      if (x.status === "leave") return `<span class="status st-leave">${esc(x.leave_type || "Leave")}</span>`;
+      if (x.status === "holiday") return `<span class="status st-holiday">Holiday</span> <span class="muted">${esc(x.holiday || "")}</span>`;
+      return pill(x.status);
+    };
+    const draw = (data) => {
+      if (!panel) {
+        panel = document.createElement("div"); panel.className = "gs-panel"; panel.id = "gsPanel"; panel.setAttribute("role", "listbox");
+        inp.parentElement.appendChild(panel); inp.setAttribute("aria-expanded", "true");
+        panel.addEventListener("mousedown", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
+      }
+      rows = data.rows; sel = rows.length ? 0 : -1;
+      panel.innerHTML = `<div class="gs-head"><span>Attendance on</span><input class="input" type="date" id="gsDate" value="${data.date}" max="${state.meta.today}" aria-label="Date"></div>
+        ${rows.length ? rows.map((x, i) => `<button type="button" class="gs-row" role="option" data-i="${i}" aria-selected="${i === sel}">
+            <span class="gs-who"><b>${esc(x.name)}</b><small>${x.pno} · ${esc(x.title || "")} · ${esc(x.center_name)} / ${esc(x.dept_name)}</small></span>
+            <span class="gs-st">${statusLine(x)}</span></button>`).join("")
+          : `<div class="empty" style="padding:18px">No one matches “${esc(inp.value)}”.</div>`}
+        ${data.total > rows.length ? `<a class="gs-all" href="#/attendance?${qs({ date: data.date, q: inp.value.trim() })}">See all ${data.total} matches in the daily register</a>` : rows.length ? `<a class="gs-all" href="#/attendance?${qs({ date: data.date, q: inp.value.trim() })}">Open in the daily register</a>` : ""}`;
+      $$(".gs-row", panel).forEach((b) => { b.onclick = () => pick(+b.dataset.i); b.onmouseenter = () => mark(+b.dataset.i); });
+      $("#gsDate", panel).onchange = (e) => { date = e.target.value; run(); };
+      const all = $(".gs-all", panel); if (all) all.onclick = () => { close(); inp.blur(); };
+    };
+    const mark = (i) => { sel = i; $$(".gs-row", panel).forEach((b, j) => b.setAttribute("aria-selected", j === i)); };
+    const pick = (i) => { const x = rows[i]; if (!x) return; const d = date || pageDate(); close(); inp.value = ""; inp.blur(); go("employee", { month: d.slice(0, 7) }, x.pno); };
+    const run = async () => {
+      const q = inp.value.trim();
+      if (!q) { close(); return; }
+      const data = await api(`/api/search?${qs({ q, date: date || pageDate() })}`).catch(() => null);
+      if (data && inp.value.trim() === q) draw(data);
+    };
+    inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(run, 220); });
+    inp.addEventListener("focus", () => { date = null; if (inp.value.trim()) run(); });
+    inp.addEventListener("blur", () => setTimeout(() => { if (!panel || !panel.contains(document.activeElement)) close(); }, 150));
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { close(); inp.blur(); }
+      else if (e.key === "ArrowDown" && rows.length) { e.preventDefault(); mark(Math.min(rows.length - 1, sel + 1)); }
+      else if (e.key === "ArrowUp" && rows.length) { e.preventDefault(); mark(Math.max(0, sel - 1)); }
+      else if (e.key === "Enter") { e.preventDefault(); if (sel >= 0 && rows.length) pick(sel); else if (inp.value.trim()) { const q = inp.value.trim(); close(); inp.blur(); go("attendance", { date: date || pageDate(), q }); } }
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !e.target.closest("input,textarea,select") && $("#gsIn")) { e.preventDefault(); $("#gsIn").focus(); }
+  });
+
   function setBell(n) { const b = $("#bellBadge"); if (b) { b.hidden = !n; b.textContent = n > 99 ? "99+" : n; } }
 
   function stationSelect(val, all = true) {
@@ -710,48 +769,86 @@
     if ($("#aSend", m.el)) $("#aSend", m.el).onclick = () => submit(false);
   }
 
-  // ------------------------------------------------------------ daily register
+  // ------------------------------------------------------------ attendance search
+  const PRESETS = ["09:00", "09:15", "09:30", "10:00"];
   async function viewAttendance(r) {
-    const p = r.params, d = p.date || state.meta.latest_date, center = state.me.center || p.center || "";
-    setTitle("Daily register", dateNav(d) + stationSelect(center), nice(d));
-    wireDateNav(d);
-    loading();
-    const data = await api(`/api/attendance?${qs({ date: d, center, dept: p.dept, status: p.status, q: p.q, manual: p.manual, page: p.page })}`);
-    const cnt = data.counts;
-    const chipList = [["", "Everyone"], ["present", "Present"], ["late", "Late"], ["absent", "Absent"], ["leave", "Leave"], ["off", "Off"], ["issues", "Needs a look"]];
-    const total = Object.entries(cnt).filter(([k]) => k !== "issues").reduce((a, [, v]) => a + v, 0);
-    const exportQ = qs({ date: d, center, dept: p.dept, status: p.status, q: p.q });
+    const p = r.params, d = p.date || state.meta.latest_date, to = p.to && p.to !== d ? p.to : "", center = state.me.center || p.center || "";
+    const range = !!to;
+    setTitle("Attendance search", `${can("amend") || can("request") ? `<button class="btn" type="button" id="addAm">${ICON.plus} Amendment</button>` : ""}
+      <button class="btn" type="button" id="xX">${ICON.xls} Excel</button><button class="btn" type="button" id="xP">${ICON.pdf} PDF</button>`, range ? `${short(d)} to ${short(to)}` : nice(d));
+    const filt = { date: d, to, center, dept: p.dept, tt: p.tt, status: p.status, q: p.q, after: p.after, before: p.before, sort: p.sort, manual: p.manual };
+    const anyFilter = p.q || p.after || p.before || p.status || p.dept || p.tt || to;
     $("#view").innerHTML = `
-      <div class="toolbar">
-        <div class="chips" role="group" aria-label="Filter by status">${chipList.map(([k, l]) => `<button class="chip" type="button" data-chip="${k}" aria-pressed="${(p.status || "") === k}">${k && STATUS[k] ? `<span class="dot" style="background:${STATUS[k].color}"></span>` : ""}${l}<span class="n">${k ? cnt[k] || 0 : total}</span></button>`).join("")}</div>
-        <span class="grow"></span>
-        <select class="select" id="fDept" aria-label="Department"><option value="">All departments</option>${deptOptions(p.dept, { station: center || null })}</select>
-        <input class="input" id="fQ" placeholder="Search name or PNo" value="${esc(p.q || "")}" aria-label="Search">
-        ${can("amend") || can("request") ? `<button class="btn" type="button" id="addAm">${ICON.plus} Amendment</button>` : ""}
-        <button class="btn" type="button" id="xX">${ICON.xls} Excel</button>
-        <button class="btn" type="button" id="xP">${ICON.pdf} PDF</button>
-      </div>
-      <section class="panel" id="reg"></section>`;
-    $$("[data-chip]").forEach((b) => b.onclick = () => setParam({ status: b.dataset.chip, page: "" }));
-    $("#fDept").onchange = (e) => setParam({ dept: e.target.value, page: "" });
-    let t; $("#fQ").oninput = (e) => { clearTimeout(t); t = setTimeout(() => setParam({ q: e.target.value, page: "" }), 350); };
+      <section class="panel filters" aria-label="Search and filters">
+        <div class="frow">
+          <label class="field grow2">Name or personal number (PNo)
+            <span class="searchbox">${ICON.search}<input class="input" id="fQ" placeholder="e.g. Shahid or 10001" value="${esc(p.q || "")}" autocomplete="off"></span></label>
+          <div class="field">Date
+            <span class="datepair"><button class="btn btn-icon" type="button" id="dPrev" aria-label="Previous day" ${range ? "disabled" : ""}>${ICON.left}</button>
+            <input class="input" type="date" id="fDate" value="${d}" max="${state.meta.today}" aria-label="Date or first day">
+            <button class="btn btn-icon" type="button" id="dNext" aria-label="Next day" ${range || d >= state.meta.today ? "disabled" : ""}>${ICON.right}</button></span></div>
+          <label class="field">Until (for several days)<input class="input" type="date" id="fTo" value="${to}" min="${d}" max="${state.meta.today}"></label>
+          ${state.me.center ? "" : `<label class="field">Station<select class="select" id="fCenter"><option value="">All stations</option>${state.meta.centers.map((c) => `<option value="${c.id}" ${String(c.id) === String(center) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>`}
+          <label class="field">Department<select class="select" id="fDept"><option value="">All departments</option>${deptOptions(p.dept, { station: center || null })}</select></label>
+          <label class="field">Shift<select class="select" id="fTt">${ttOptions(p.tt, "All shifts")}</select></label>
+        </div>
+        <div class="frow">
+          <div class="field">Came in after
+            <span class="timepick"><input class="input" type="time" id="fAfter" value="${esc(p.after || "")}">
+              ${PRESETS.map((t) => `<button class="chip sm" type="button" data-after="${t}" aria-pressed="${p.after === t}">${t}</button>`).join("")}</span></div>
+          <label class="field">Left before<input class="input" type="time" id="fBefore" value="${esc(p.before || "")}"></label>
+          <label class="field">Order<select class="select" id="fSort">${[["name", "Name"], ["in_desc", "Latest arrival first"], ["in_asc", "Earliest arrival first"], ["late", "Most late first"], ["out_asc", "Left earliest first"], ["date", "Date"]].map(([v, l]) => `<option value="${v}" ${(p.sort || "name") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          <span class="grow"></span>
+          ${anyFilter ? `<button class="btn btn-ghost" type="button" id="fClear">${ICON.x} Clear filters</button>` : ""}
+        </div>
+        <div class="chips" role="group" aria-label="Show" id="chips"></div>
+      </section>
+      <section class="panel" id="reg" style="margin-top:14px"><div class="loading">Searching…</div></section>`;
+    // wiring
+    const set = (patch) => setParam({ ...patch, page: "" });
+    let t; $("#fQ").oninput = (e) => { clearTimeout(t); t = setTimeout(() => set({ q: e.target.value.trim() }), 450); };
+    $("#fQ").onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(t); set({ q: e.target.value.trim() }); } };
+    if (p.q) { const i = $("#fQ"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+    const shift = (n) => { const x = parseD(d); x.setDate(x.getDate() + n); set({ date: isoD(x) }); };
+    $("#dPrev").onclick = () => shift(-1); $("#dNext").onclick = () => shift(1);
+    $("#fDate").onchange = (e) => e.target.value && set({ date: e.target.value, to: to && to < e.target.value ? "" : to });
+    $("#fTo").onchange = (e) => set({ to: e.target.value });
+    if ($("#fCenter")) $("#fCenter").onchange = (e) => set({ center: e.target.value, dept: "" });
+    $("#fDept").onchange = (e) => set({ dept: e.target.value });
+    $("#fTt").onchange = (e) => set({ tt: e.target.value });
+    $("#fAfter").onchange = (e) => set({ after: e.target.value });
+    $$("[data-after]").forEach((b) => b.onclick = () => set({ after: p.after === b.dataset.after ? "" : b.dataset.after }));
+    $("#fBefore").onchange = (e) => set({ before: e.target.value });
+    $("#fSort").onchange = (e) => set({ sort: e.target.value });
+    if ($("#fClear")) $("#fClear").onclick = () => go("attendance", { date: d, center: p.center });
+    const exportQ = qs(filt);
     $("#xX").onclick = () => download(`/api/export/attendance.xlsx?${exportQ}`);
     $("#xP").onclick = () => download(`/api/export/attendance.pdf?${exportQ}`);
     if ($("#addAm")) $("#addAm").onclick = () => amendModal({ date: d });
+    const data = await api(`/api/attendance?${qs({ ...filt, page: p.page })}`);
+    const cnt = data.counts;
+    const chipList = [["", "Everyone", null, "all"], ["present", "On time", "var(--present)"], ["late", "Late (by shift)", "var(--late)"], ["absent", "Attendance not marked", "var(--absent)"],
+      ["leave", "Leave", "var(--leave)"], ["off", "Off", "var(--off)"], ["missing_out", "No punch-out", "var(--late)"], ["issues", "Needs a look", null]];
+    $("#chips").innerHTML = chipList.map(([k, l, col, ck]) => `<button class="chip" type="button" data-chip="${k}" aria-pressed="${(p.status || "") === k}">${col ? `<span class="dot" style="background:${col}"></span>` : ""}${l}<span class="n">${cnt[ck || k] || 0}</span></button>`).join("");
+    $$("[data-chip]").forEach((b) => b.onclick = () => set({ status: b.dataset.chip }));
+    const who = [p.q ? `matching “${esc(p.q)}”` : "", p.after ? `came in after ${p.after}` : "", p.before ? `left before ${p.before}` : ""].filter(Boolean).join(", ");
     const cols = [
+      ...(range ? [{ label: "Date", html: (x) => `<span style="white-space:nowrap">${short(x.date)} <small class="muted">${DOW[(parseD(x.date).getDay() + 6) % 7]}</small></span>` }] : []),
       { label: "Employee", cls: "name", html: (x) => `<b>${esc(x.name)}</b><small>${x.pno} · ${esc(x.title)}</small>` },
       { label: "Station / department", html: (x) => `${esc(x.center_name)}<br><small class="muted">${esc(x.dept_name)}</small>` },
       { label: "Shift", html: (x) => `<span class="muted">${x.shift_start}–${x.shift_end}</span>` },
-      { label: "In", num: true, html: (x) => x.in || "<span class='muted'>–</span>" },
+      { label: "In", num: true, html: (x) => x.in ? `<b style="${x.status === "late" ? "color:var(--late)" : ""}">${x.in}</b>` : "<span class='muted'>–</span>" },
       { label: "Out", num: true, html: (x) => x.out || "<span class='muted'>–</span>" },
       { label: "Status", html: (x) => pill(x.status) + (x.leave_type && x.status === "leave" ? ` <small class="muted">${esc(x.leave_type)}</small>` : "") + (x.holiday ? ` <small class="muted">${esc(x.holiday)}</small>` : "") },
       { label: "Late", num: true, html: (x) => x.late_min ? `<span style="color:var(--late);font-weight:600">${x.late_min} min</span>` : "" },
       { label: "Overtime", num: true, html: (x) => x.ot_min ? hm(x.ot_min) : "" },
       { label: "Notes", html: (x) => [...x.flags.filter((f) => f !== "overtime").map((f) => `<span class="flag ${f === "missing_out" || f === "leave_but_present" ? "warn" : ""}">${FLAGS[f] || f}</span>`), x.notes ? `<span class="flag">${esc(x.notes)}</span>` : ""].filter(Boolean).join(", ") + (x.manual ? ` <span class="tag">Manual</span>` : "") },
     ];
-    $("#reg").innerHTML = table(cols, data.rows, { onRow: true }) + pager(data);
-    wireTable($("#reg"), data.rows, (x) => go("employee", { month: d.slice(0, 7) }, x.pno));
+    $("#reg").innerHTML = `<div class="result-head"><b>${data.total}</b> ${data.total === 1 ? "record" : "records"}${who ? ` · ${who}` : ""}${p.status ? ` · ${esc((chipList.find((c) => c[0] === p.status) || [])[1] || "")}` : ""}</div>`
+      + (data.total ? table(cols, data.rows, { onRow: true }) : `<div class="empty">No one matches. ${p.q ? `Check the spelling or personal number, or ` : ""}<a href="#" id="clr2">clear the filters</a>.</div>`) + pager(data);
+    wireTable($("#reg"), data.rows, (x) => go("employee", { month: x.date.slice(0, 7) }, x.pno));
     wirePager($("#reg"));
+    if ($("#clr2")) $("#clr2").onclick = (e) => { e.preventDefault(); go("attendance", { date: d }); };
   }
 
   // ------------------------------------------------------------ monthly
