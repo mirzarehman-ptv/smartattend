@@ -312,7 +312,19 @@ def register_args():
     return {"d1": d1, "d2": d2, "center": arg_center(), "dept": a.get("dept") or None, "status": a.get("status") or None,
             "q": a.get("q"), "after": _hhmm(a.get("after")), "before": _hhmm(a.get("before")),
             "manual": a.get("manual") == "1", "sort": a.get("sort") or "name",
-            "shift": engine().ref()["timetables"].get(int(a["tt"]), {}).get("name") if (a.get("tt") or "").isdigit() else None}
+            "shift": engine().ref()["timetables"].get(int(a["tt"]), {}).get("name") if (a.get("tt") or "").isdigit() else None,
+            "late_by": int(a["late_by"]) if (a.get("late_by") or "").isdigit() else None,
+            "early_by": int(a["early_by"]) if (a.get("early_by") or "").isdigit() else None}
+
+
+def _mins(a, b):
+    """minutes from clock time a to clock time b ('HH:MM'), allowing for shifts that cross midnight"""
+    d = (int(b[:2]) * 60 + int(b[3:5])) - (int(a[:2]) * 60 + int(a[3:5]))
+    if d < -720:
+        d += 1440
+    elif d > 720:
+        d -= 1440
+    return d
 
 
 def register_rows(f):
@@ -326,6 +338,14 @@ def register_rows(f):
         for iso in sorted(data[emp["pno"]]):
             r = data[emp["pno"]][iso]
             if f["shift"] and r["shift"] != f["shift"]:
+                continue
+            r["late_by_min"] = _mins(r["shift_start"], r["in"]) if r["in"] and r["shift_start"] else None
+            r["early_by_min"] = _mins(r["out"], r["shift_end"]) if r["out"] and r["shift_end"] else None
+            if f["late_by"] is not None and not (r["late_by_min"] is not None and r["late_by_min"] >= f["late_by"]
+                                                 and r["status"] in ("present", "late")):
+                continue
+            if f["early_by"] is not None and not (r["early_by_min"] is not None and r["early_by_min"] >= f["early_by"]
+                                                  and r["status"] in ("present", "late")):
                 continue
             if f["after"] and not (r["in"] and r["in"] > f["after"]):
                 continue
@@ -352,7 +372,9 @@ def register_rows(f):
     elif srt == "in_asc":
         out.sort(key=lambda r: (r["in"] or "99"))
     elif srt == "late":
-        out.sort(key=lambda r: -r["late_min"])
+        out.sort(key=lambda r: -(r.get("late_by_min") or -9999))
+    elif srt == "early":
+        out.sort(key=lambda r: -(r.get("early_by_min") or -9999))
     elif srt == "out_asc":
         out.sort(key=lambda r: (r["out"] or "99"))
     elif srt == "date":
@@ -397,12 +419,17 @@ def export_attendance(fmt):
     rows, _ = register_rows(f)
     rng = f["d1"] != f["d2"]
     cols = (["Date"] if rng else []) + ["PNo", "Name", "Designation", "Station", "Department", "Shift", "In", "Out", "Status",
-                                        "Late (min)", "Overtime (min)", "Notes"]
-    data = [([r["date"]] if rng else []) + [r["pno"], r["name"], r["title"], r["center_name"], r["dept_name"], r["shift"], r["in"] or "",
-             r["out"] or "", STATUS_LABEL[r["status"]] + (f" ({r['leave_type']})" if r.get("leave_type") and r["status"] == "leave" else ""),
-             r["late_min"] or "", r["ot_min"] or "", _flags_text(r)] for r in rows]
+                                        "Late by (min)", "Left early by (min)", "Overtime (min)", "Notes"]
+    data = [([r["date"]] if rng else []) + [r["pno"], r["name"], r["title"], r["center_name"], r["dept_name"],
+             f"{r['shift']} ({r['shift_start']}-{r['shift_end']})", r["in"] or "", r["out"] or "",
+             STATUS_LABEL[r["status"]] + (f" ({r['leave_type']})" if r.get("leave_type") and r["status"] == "leave" else ""),
+             r["late_by_min"] if (r.get("late_by_min") or 0) > 0 else "", r["early_by_min"] if (r.get("early_by_min") or 0) > 0 else "",
+             r["ot_min"] or "", _flags_text(r)] for r in rows]
     when = f["d1"].strftime("%A, %d %B %Y") if not rng else f"{f['d1'].strftime('%d %b')} to {f['d2'].strftime('%d %b %Y')}"
-    extra = "".join([f"  |  {f['shift']}" if f["shift"] else "", f"  |  came after {f['after']}" if f["after"] else "", f"  |  left before {f['before']}" if f["before"] else "",
+    extra = "".join([f"  |  {f['shift']}" if f["shift"] else "",
+                     f"  |  at least {f['late_by']} min after own shift start" if f["late_by"] is not None else "",
+                     f"  |  left at least {f['early_by']} min before own shift end" if f["early_by"] is not None else "",
+                     f"  |  came after {f['after']}" if f["after"] else "", f"  |  left before {f['before']}" if f["before"] else "",
                      f"  |  {STATUS_LABEL.get(f['status'], f['status'])}" if f["status"] else "", f"  |  search: {f['q']}" if f["q"] else ""])
     name = f"attendance-{f['d1'].isoformat()}" + (f"-to-{f['d2'].isoformat()}" if rng else "")
     return _send(fmt, name, "Attendance", when + _station_label() + extra, cols, data, status_col=9 if rng else 8)

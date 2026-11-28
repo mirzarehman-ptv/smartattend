@@ -589,3 +589,7 @@ td .btn { height: 30px; padding: 0 10px; font-size: 12.5px; }
   .gsearch .input { width: 170px; }
 }
 @media (max-width: 1420px) { .demo-pill { display: none; } .gsearch .input { width: 140px; } }
+
+.filters .byshift{background:color-mix(in srgb,var(--late) 7%,transparent);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.filters .byshift .chip[aria-pressed="true"]{background:var(--late);border-color:var(--late);color:#fff}
+.input.mins{width:78px}

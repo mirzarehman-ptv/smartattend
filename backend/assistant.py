@@ -18,7 +18,7 @@ URDU_HINTS = ["kaun", "kitne", "kitna", "kya", "aaj", "kal", "mahine", "hafte", 
               "dair", "der ", "chutti", "chhutti", "hazir", "haazir", "nahi", "batao", "dikhao", "wala", "kis",
               "koi", "ajeeb", "mein", " hai", "aaye", "hazri", "konsi", "kaunsi", "ki "]
 
-INTENTS = ["came_after", "late_top", "absent_list", "summary", "overtime_top", "devices", "employee", "leave_list",
+INTENTS = ["came_after", "late_by", "late_top", "absent_list", "summary", "overtime_top", "devices", "employee", "leave_list",
            "insights", "missing_out", "help"]
 
 
@@ -101,7 +101,20 @@ def rule_plan(q, engine):
     if pm and int(pm.group(1)) in engine.ref()["employees"]:
         plan["employee"] = int(pm.group(1))
     tm = re.search(r"\b(\d{1,2})[:.](\d{2})\b", ql)
-    if tm and any(w in ql for w in ["baad", " bad ", "after", "later than", "ke bad", "se der"]) and int(tm.group(1)) < 24:
+    lb = None
+    if any(w in ql for w in ["late", "dair", "der se", "der say", "lait", "der sy"]):
+        mm = re.search(r"(\d{1,3})\s*(min|mnt|mint)", ql)
+        hh = re.search(r"(\d{1,2}|ek|aik|one|do|two|teen|three)\s*(ghant|hour|hr)", ql)
+        if mm:
+            lb = int(mm.group(1))
+        elif re.search(r"(aadha|adha|half)\s*(ghant|hour)", ql):
+            lb = 30
+        elif hh:
+            n = {"ek": 1, "aik": 1, "one": 1, "do": 2, "two": 2, "teen": 3, "three": 3}.get(hh.group(1)) or int(hh.group(1))
+            lb = n * 60
+    if lb and not tm:
+        plan["intent"], plan["late_by"] = "late_by", lb
+    elif tm and any(w in ql for w in ["baad", " bad ", "after", "later than", "ke bad", "se der"]) and int(tm.group(1)) < 24:
         plan["intent"], plan["time"] = "came_after", f"{int(tm.group(1)):02d}:{tm.group(2)}"
     elif any(w in ql for w in ["device", "machine", "offline", "online", "band hai", "scanner"]):
         plan["intent"] = "devices"
@@ -274,6 +287,27 @@ def answer(q, engine, cfg, scope_center=None):
 
     data = engine.compute(d1, d2, emps)
     lim = max(1, min(plan.get("limit") or 10, 100))
+
+    if intent == "late_by" and plan.get("late_by"):
+        lb = plan["late_by"]
+        lbl = f"{lb // 60} ghanta" if lb % 60 == 0 and lb >= 60 else f"{lb} minute"
+        lbl_en = f"{lb // 60} hour{'s' if lb > 60 else ''}" if lb % 60 == 0 and lb >= 60 else f"{lb} min"
+
+        def _late(r):
+            if not (r["in"] and r["shift_start"] and r["status"] in ("present", "late")):
+                return None
+            d = (int(r["in"][:2]) * 60 + int(r["in"][3:5])) - (int(r["shift_start"][:2]) * 60 + int(r["shift_start"][3:5]))
+            d = d + 1440 if d < -720 else d - 1440 if d > 720 else d
+            return d if d >= lb else None
+        rows = sorted([(r["date"], e, r, _late(r)) for e in emps for r in data[e["pno"]].values() if _late(r) is not None],
+                      key=lambda x: (x[0], -x[3]), reverse=False)
+        rows.sort(key=lambda x: -x[3])
+        res["answer"] = (f"{plabel}{where_ur} {len(rows)} log apni shift ke shuru hone se {lbl} ya zyada late aaye (har shift ke hisab se)."
+                         if ur else f"{len(rows)} people came {lbl_en} or more after their own shift start{where}, {plabel}.")
+        res["table"] = {"columns": ["Date", "PNo", "Name", "Station", "Shift starts", "Came in", "Late by (min)"],
+                        "rows": [[dd, e["pno"], e["name"], e["center_name"], r["shift_start"], r["in"], m] for dd, e, r, m in rows[:300]]}
+        res["link"] = f"#/attendance?date={d1.isoformat()}" + (f"&to={d2.isoformat()}" if d2 != d1 else "") + f"&late_by={lb}&sort=late" + (f"&center={one}" if one else "")
+        return res
 
     if intent == "came_after" and plan.get("time"):
         t = plan["time"]

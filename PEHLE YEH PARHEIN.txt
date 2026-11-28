@@ -22,6 +22,9 @@ Search kaise karein:
    - Upar search box mein naam ya personal number (PNo) likhein: us din ki
      attendance foran nazar aayegi. Keyboard par "/" dabane se bhi search khulta hai.
    - "Attendance" page par: tareekh (ya kai din), naam/PNo, station, department, shift,
+     "Late by at least" mein 15 min / 30 min / 1 hour / 2 hours dabayein (ya apne minute likhein).
+     Yeh har shakhs ki APNI shift se ginta hai: 9 baje wala 9:30 ke baad, 3 baje wala 3:30 ke baad --
+     sab shifts ke late log ek hi list mein. "Left early by at least" shift khatam hone se pehle jaane walon ke liye.
      "Came in after" mein apna waqt (jaise 09:30) likhein ya 09:00/09:15/09:30/10:00 dabayein.
      "Attendance not marked" button se un logon ki list aati hai jinki hazri nahi lagi.
    - Jo list screen par ho, wohi Excel ya PDF mein nikal sakte hain.

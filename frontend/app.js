@@ -771,13 +771,16 @@
 
   // ------------------------------------------------------------ attendance search
   const PRESETS = ["09:00", "09:15", "09:30", "10:00"];
+  const LATE_BY = [[15, "15 min"], [30, "30 min"], [60, "1 hour"], [120, "2 hours"]];
+  const EARLY_BY = [[30, "30 min"], [60, "1 hour"], [120, "2 hours"]];
+  const mlabel = (m) => m >= 60 && m % 60 === 0 ? `${m / 60} hour${m > 60 ? "s" : ""}` : m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
   async function viewAttendance(r) {
     const p = r.params, d = p.date || state.meta.latest_date, to = p.to && p.to !== d ? p.to : "", center = state.me.center || p.center || "";
     const range = !!to;
     setTitle("Attendance search", `${can("amend") || can("request") ? `<button class="btn" type="button" id="addAm">${ICON.plus} Amendment</button>` : ""}
       <button class="btn" type="button" id="xX">${ICON.xls} Excel</button><button class="btn" type="button" id="xP">${ICON.pdf} PDF</button>`, range ? `${short(d)} to ${short(to)}` : nice(d));
-    const filt = { date: d, to, center, dept: p.dept, tt: p.tt, status: p.status, q: p.q, after: p.after, before: p.before, sort: p.sort, manual: p.manual };
-    const anyFilter = p.q || p.after || p.before || p.status || p.dept || p.tt || to;
+    const filt = { date: d, to, center, dept: p.dept, tt: p.tt, status: p.status, q: p.q, after: p.after, before: p.before, sort: p.sort, manual: p.manual, late_by: p.late_by, early_by: p.early_by };
+    const anyFilter = p.q || p.after || p.before || p.status || p.dept || p.tt || to || p.late_by || p.early_by;
     $("#view").innerHTML = `
       <section class="panel filters" aria-label="Search and filters">
         <div class="frow">
@@ -792,12 +795,20 @@
           <label class="field">Department<select class="select" id="fDept"><option value="">All departments</option>${deptOptions(p.dept, { station: center || null })}</select></label>
           <label class="field">Shift<select class="select" id="fTt">${ttOptions(p.tt, "All shifts")}</select></label>
         </div>
+        <div class="frow byshift">
+          <div class="field">Late by at least <small class="muted">— counted from each person's own shift start</small>
+            <span class="timepick">${LATE_BY.map(([m, l]) => `<button class="chip" type="button" data-lateby="${m}" aria-pressed="${p.late_by === String(m)}">${l}</button>`).join("")}
+              <input class="input mins" type="number" min="1" max="720" id="fLateBy" placeholder="min" aria-label="Late by, custom minutes" value="${LATE_BY.some(([m]) => String(m) === p.late_by) ? "" : esc(p.late_by || "")}"></span></div>
+          <div class="field">Left early by at least <small class="muted">— before own shift end</small>
+            <span class="timepick">${EARLY_BY.map(([m, l]) => `<button class="chip" type="button" data-earlyby="${m}" aria-pressed="${p.early_by === String(m)}">${l}</button>`).join("")}
+              <input class="input mins" type="number" min="1" max="720" id="fEarlyBy" placeholder="min" aria-label="Left early by, custom minutes" value="${EARLY_BY.some(([m]) => String(m) === p.early_by) ? "" : esc(p.early_by || "")}"></span></div>
+        </div>
         <div class="frow">
-          <div class="field">Came in after
+          <div class="field">Came in after (clock time)
             <span class="timepick"><input class="input" type="time" id="fAfter" value="${esc(p.after || "")}">
               ${PRESETS.map((t) => `<button class="chip sm" type="button" data-after="${t}" aria-pressed="${p.after === t}">${t}</button>`).join("")}</span></div>
           <label class="field">Left before<input class="input" type="time" id="fBefore" value="${esc(p.before || "")}"></label>
-          <label class="field">Order<select class="select" id="fSort">${[["name", "Name"], ["in_desc", "Latest arrival first"], ["in_asc", "Earliest arrival first"], ["late", "Most late first"], ["out_asc", "Left earliest first"], ["date", "Date"]].map(([v, l]) => `<option value="${v}" ${(p.sort || "name") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          <label class="field">Order<select class="select" id="fSort">${[["name", "Name"], ["in_desc", "Latest arrival first"], ["in_asc", "Earliest arrival first"], ["late", "Most late first"], ["early", "Left earliest (vs shift end)"], ["out_asc", "Left earliest (clock time)"], ["date", "Date"]].map(([v, l]) => `<option value="${v}" ${(p.sort || "name") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
           <span class="grow"></span>
           ${anyFilter ? `<button class="btn btn-ghost" type="button" id="fClear">${ICON.x} Clear filters</button>` : ""}
         </div>
@@ -819,6 +830,10 @@
     $("#fAfter").onchange = (e) => set({ after: e.target.value });
     $$("[data-after]").forEach((b) => b.onclick = () => set({ after: p.after === b.dataset.after ? "" : b.dataset.after }));
     $("#fBefore").onchange = (e) => set({ before: e.target.value });
+    $$("[data-lateby]").forEach((b) => b.onclick = () => set({ late_by: p.late_by === b.dataset.lateby ? "" : b.dataset.lateby, sort: p.late_by === b.dataset.lateby ? p.sort : "late" }));
+    $$("[data-earlyby]").forEach((b) => b.onclick = () => set({ early_by: p.early_by === b.dataset.earlyby ? "" : b.dataset.earlyby, sort: p.early_by === b.dataset.earlyby ? p.sort : "early" }));
+    const minsIn = (id, key, srt) => { const i = $(id); i.onchange = () => { const v = String(parseInt(i.value, 10) || ""); set({ [key]: v, sort: v ? srt : p.sort }); }; i.onkeydown = (e) => e.key === "Enter" && i.onchange(); };
+    minsIn("#fLateBy", "late_by", "late"); minsIn("#fEarlyBy", "early_by", "early");
     $("#fSort").onchange = (e) => set({ sort: e.target.value });
     if ($("#fClear")) $("#fClear").onclick = () => go("attendance", { date: d, center: p.center });
     const exportQ = qs(filt);
@@ -831,7 +846,9 @@
       ["leave", "Leave", "var(--leave)"], ["off", "Off", "var(--off)"], ["missing_out", "No punch-out", "var(--late)"], ["issues", "Needs a look", null]];
     $("#chips").innerHTML = chipList.map(([k, l, col, ck]) => `<button class="chip" type="button" data-chip="${k}" aria-pressed="${(p.status || "") === k}">${col ? `<span class="dot" style="background:${col}"></span>` : ""}${l}<span class="n">${cnt[ck || k] || 0}</span></button>`).join("");
     $$("[data-chip]").forEach((b) => b.onclick = () => set({ status: b.dataset.chip }));
-    const who = [p.q ? `matching “${esc(p.q)}”` : "", p.after ? `came in after ${p.after}` : "", p.before ? `left before ${p.before}` : ""].filter(Boolean).join(", ");
+    const who = [p.q ? `matching “${esc(p.q)}”` : "",
+      p.late_by ? `came ${mlabel(+p.late_by)} or more after their own shift start` : "",
+      p.early_by ? `left ${mlabel(+p.early_by)} or more before their own shift end` : "", p.after ? `came in after ${p.after}` : "", p.before ? `left before ${p.before}` : ""].filter(Boolean).join(", ");
     const cols = [
       ...(range ? [{ label: "Date", html: (x) => `<span style="white-space:nowrap">${short(x.date)} <small class="muted">${DOW[(parseD(x.date).getDay() + 6) % 7]}</small></span>` }] : []),
       { label: "Employee", cls: "name", html: (x) => `<b>${esc(x.name)}</b><small>${x.pno} · ${esc(x.title)}</small>` },
@@ -840,7 +857,8 @@
       { label: "In", num: true, html: (x) => x.in ? `<b style="${x.status === "late" ? "color:var(--late)" : ""}">${x.in}</b>` : "<span class='muted'>–</span>" },
       { label: "Out", num: true, html: (x) => x.out || "<span class='muted'>–</span>" },
       { label: "Status", html: (x) => pill(x.status) + (x.leave_type && x.status === "leave" ? ` <small class="muted">${esc(x.leave_type)}</small>` : "") + (x.holiday ? ` <small class="muted">${esc(x.holiday)}</small>` : "") },
-      { label: "Late", num: true, html: (x) => x.late_min ? `<span style="color:var(--late);font-weight:600">${x.late_min} min</span>` : "" },
+      { label: "Late by", num: true, html: (x) => x.late_by_min > 0 && x.in ? `<span style="color:var(--late);font-weight:600">${mlabel(x.late_by_min)}</span>` : "" },
+      ...(p.early_by ? [{ label: "Left early by", num: true, html: (x) => x.early_by_min > 0 ? `<span style="color:var(--late);font-weight:600">${mlabel(x.early_by_min)}</span>` : "" }] : []),
       { label: "Overtime", num: true, html: (x) => x.ot_min ? hm(x.ot_min) : "" },
       { label: "Notes", html: (x) => [...x.flags.filter((f) => f !== "overtime").map((f) => `<span class="flag ${f === "missing_out" || f === "leave_but_present" ? "warn" : ""}">${FLAGS[f] || f}</span>`), x.notes ? `<span class="flag">${esc(x.notes)}</span>` : ""].filter(Boolean).join(", ") + (x.manual ? ` <span class="tag">Manual</span>` : "") },
     ];
