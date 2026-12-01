@@ -69,3 +69,12 @@ STATION REPORT (HR wala rangon wala format)
    "Biometric Attachment Blank" (neela) aur Contractual / PBE aap khud lagate hain: row par click karein.
    Aap ki tabdeeli yaad rehti hai aur Excel / PDF mein bhi aati hai. Excel aur PDF button upar daein taraf hain.
 
+LEAVE DEDUCTION (SOP)
+   Monthly page par "Leave deduction (SOP)" dabayein, ya seedha mahina chunein.
+   SOP (Office Order HPP/271/2171, 26.04.2019) ke mutabiq: mahine ke late aur jaldi jaane ke ghante jod kar,
+   zyada kaam kiye ghante minus kar ke, har 7 ghante = 1 earned leave (shift walon ke liye 6 ghante).
+   Mahine mein 2 short leave (2-2 ghante) muaf, teesri short leave = 1 din ki chutti.
+   Check-in ya check-out na ho to wo din absent gina jata hai.
+   Yeh sab numbers Settings > Biometric SOP mein badal sakte hain. Excel / PDF bhi wahin se.
+   Amendments mein jo bhoola hua punch agle din ke baad darj ho, us par "Reported X working days late" likha aata hai.
+

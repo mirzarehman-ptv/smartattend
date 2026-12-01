@@ -383,6 +383,14 @@ def undo(db, engine, cfg, user, rid):
     return {"status": "undone"}
 
 
+def _sop_delay(r):
+    """SOP HPP/271/2171 clause v: a forgotten punch is reported the next day. Working days late beyond that."""
+    from sop import request_delay
+    if r["Kind"] != "punch" and r["Code"]:
+        return 0
+    return max(0, request_delay(r["DateFrom"], r["RequestedAt"]) - 1)
+
+
 def list_requests(db, engine, user, status=None, pno=None, limit=300):
     sql, params = "SELECT ID, Kind, PNo, DateFrom, DateTo, Code, InTime, OutTime, Reason, ApprovedByName, Status, RequestedBy, RequestedAt, " \
                   "DecidedBy, DecidedAt, DecisionNote FROM SA_Requests WHERE 1=1", []
@@ -413,7 +421,8 @@ def list_requests(db, engine, user, status=None, pno=None, limit=300):
                     "in": r["InTime"], "out": r["OutTime"], "reason": r["Reason"], "approved_by": r["ApprovedByName"],
                     "status": r["Status"], "requested_by": names.get(r["RequestedBy"], "?"), "requested_at": str(r["RequestedAt"])[:16],
                     "decided_by": names.get(r["DecidedBy"]), "decided_at": str(r["DecidedAt"] or "")[:16], "note": r["DecisionNote"],
-                    "what": describe(engine, v), "files": files.get(r["ID"], []), "can_decide": r["Status"] == "pending" and approves(engine, user, emp),
+                    "what": describe(engine, v), "files": files.get(r["ID"], []),
+                    "days_late": _sop_delay(r), "can_decide": r["Status"] == "pending" and approves(engine, user, emp),
                     "can_undo": r["Status"] == "applied" and "amend" in user["perms"]})
         if len(out) >= limit:
             break

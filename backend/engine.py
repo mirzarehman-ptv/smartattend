@@ -20,7 +20,7 @@ from db import SCHEMA as S, normalize_time
 
 DT = "%Y-%m-%d %H:%M:%S"
 FIELDS = ("date", "status", "in", "out", "late_min", "ot_min", "ot_double", "worked_min", "flags", "device",
-          "shift", "shift_start", "shift_end", "manual", "leave_type", "code", "holiday", "notes")
+          "shift", "shift_start", "shift_end", "manual", "leave_type", "code", "holiday", "notes", "early_min")
 CACHE_DAYS = 70
 FRESH_SECONDS = 60
 
@@ -43,6 +43,8 @@ def behaviour_from_name(name):
         return "off"
     if "half" in n:
         return "halfday"
+    if "short" in n:
+        return "short_leave"
     if "late" in n or "early" in n or "check" in n:
         return "times"
     if "duty" in n or "tour" in n:
@@ -345,6 +347,7 @@ class Engine:
                 holiday = hol.get(e["center"]) or hol.get("ALL")
                 working = day.weekday() not in tt["offdays"] and not holiday and "off" not in beh
                 status, flags, lin, lout, late, ot, worked, manual, device = None, [], None, None, 0, 0, 0, False, None
+                early = 0
                 leave_name, code = None, None
                 for r in rows:
                     cd = codes.get(int(r["ty"] or -1))
@@ -359,6 +362,7 @@ class Engine:
                         worked = int((last - first).total_seconds() // 60)
                         if working and last < eh - timedelta(minutes=tt.get("early", 15)):
                             flags.append("early_out")
+                            early = int((eh - last).total_seconds() // 60)
                     elif day < now.date() or now > eh + timedelta(hours=2):
                         flags.append("missing_out")
                     if not working:
@@ -401,11 +405,13 @@ class Engine:
                     status = "absent"
                 if half:
                     flags.append("half_day")
+                if "short_leave" in beh:
+                    flags.append("short_leave")
                 notes = "; ".join(f"{codes.get(int(r['ty'] or -1), {}).get('name', 'Code ' + str(r['ty']))}"
                                   f"{': ' + str(r['cm']) if r['cm'] else ''}" for r in rows) or None
                 out[iso][e["pno"]] = (iso, status, lin, lout, late, ot, bool(holiday and holiday[1] and ot), worked,
                                       tuple(flags), device, tt["name"], st_s, en_s, manual, leave_name, code,
-                                      holiday[0] if holiday else None, notes)
+                                      holiday[0] if holiday else None, notes, early)
         return out
 
     def _ensure(self, d1, d2, now):

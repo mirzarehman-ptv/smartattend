@@ -21,6 +21,7 @@ from engine import Engine
 from exports import pdf, xlsx
 from insights import anomalies, device_status
 import station_report as SR
+import sop as SOP
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FRONTEND = os.environ.get("SMARTATTEND_FRONTEND") or os.path.join(os.path.dirname(HERE), "frontend")
@@ -564,6 +565,47 @@ def employee_type():
     return jsonify({"ok": True})
 
 
+# ------------------------------------------------------------------ SOP month-end leave deduction
+def _sop_rows():
+    first, last = arg_month()
+    emps = engine().filter_employees(center=arg_center(), dept=request.args.get("dept") or None, q=request.args.get("q"))
+    return SOP.calculate(engine(), cfg, emps, first, last)
+
+
+@app.get("/api/sop")
+@login_required
+def sop_api():
+    rows, d1, d2, rl = _sop_rows()
+    key = request.args.get("sort") or "debit"
+    sorts = {"debit": lambda r: (-r["leave_debit_total"], -r["net_short_min"]), "name": lambda r: r["name"].lower(),
+             "short": lambda r: -r["net_short_min"], "absent": lambda r: -r["absent_sop"], "single": lambda r: -r["single_punch_days"]}
+    rows.sort(key=sorts.get(key, sorts["debit"]))
+    if request.args.get("only") == "1":
+        rows = [r for r in rows if r["leave_debit_total"] or r["single_punch_days"] or r["net_short_min"]]
+    tot = {k: sum(r[k] for r in rows) for k in ("el_deduct", "short_leaves_over", "single_punch_days", "absent_sop", "leave_debit_total")}
+    return jsonify({"from": d1.isoformat(), "to": d2.isoformat(), "rules": rl, "totals": tot, **paging(rows)})
+
+
+@app.get("/api/export/sop.<fmt>")
+@login_required
+def export_sop(fmt):
+    rows, d1, d2, rl = _sop_rows()
+    rows.sort(key=lambda r: (r["center_name"], r["dept_name"], r["name"]))
+    cols = ["PNo", "Name", "Designation", "Station", "Department", "Staff", "Late days", "Late (h:mm)", "Left early days", "Early (h:mm)",
+            "Short leaves", "Extra worked (h:mm)", "Net short (h:mm)", "Hours = 1 leave", "Earned leave to deduct", "Short leaves over 2 (days)",
+            "Total leave to debit", "Carried short (h:mm)", "No check-out days", "Absent days (SOP)"]
+    hm = lambda m: f"{m // 60}:{m % 60:02d}" if m else ""
+    data = [[r["pno"], r["name"], r["title"], r["center_name"], r["dept_name"], r["staff_type"], r["late_days"] or "", hm(r["late_min"]),
+             r["early_days"] or "", hm(r["early_min"]), r["short_leaves"] or "", hm(r["offset_min"]), hm(r["net_short_min"]), r["hours_per_leave"],
+             r["el_deduct"] or "", r["short_leaves_over"] or "", r["leave_debit_total"] or "", hm(r["carry_min"]), r["single_punch_days"] or "",
+             r["absent_sop"] or ""] for r in rows]
+    sub = (f"{d1.strftime('%d %b')} to {d2.strftime('%d %b %Y')}{_station_label()}  |  SOP HPP/271/2171 (26.04.2019): late/early hours "
+           f"totalled at month-end, {rl['hours_per_leave']} h = 1 earned leave ({rl['hours_per_leave_shift']} h for shift staff)"
+           f"{', extra hours set against them' if rl['extra_offsets_short'] else ''}; {rl['short_leaves_free']} short leaves a month free, "
+           f"each further one = 1 day; no check-in or check-out = absence")
+    return _send(fmt, f"sop-leave-deduction-{d1.strftime('%Y-%m')}", "Leave deduction under the biometric SOP", sub, cols, data)
+
+
 @app.get("/api/export/payroll.<fmt>")
 @login_required
 def export_payroll(fmt):
@@ -916,6 +958,7 @@ def _public_cfg():
             "ai": {"model": c["ai"].get("model"), "has_key": bool(c["ai"].get("anthropic_api_key"))},
             "allow_writes": writes_allowed(c), "overtime": c.get("overtime"), "leave_quota": c.get("leave_quota") or {},
             "code_behaviour": c.get("code_behaviour") or {}, "offday_convention": c.get("offday_convention", "sun1"),
+            "sop": SOP.rules(c),
             "sa_tables": {t: db().has(t) for t in SA_TABLES} if c["mode"] == db().mode else None}
 
 
@@ -951,9 +994,18 @@ def _merge(body):
                          "round_to_min": max(0, int(body["overtime"].get("round_to_min") or 0))}
     if isinstance(body.get("leave_quota"), dict):
         c["leave_quota"] = {k: int(v) for k, v in body["leave_quota"].items() if str(v).strip().isdigit()}
+    if isinstance(body.get("sop"), dict):
+        cur, b = SOP.rules(c), body["sop"]
+        for k in ("hours_per_leave", "hours_per_leave_shift", "short_leaves_free", "short_leave_minutes", "request_within_days"):
+            if str(b.get(k, "")).strip().isdigit():
+                cur[k] = max(0, min(int(b[k]), 600))
+        for k in ("single_punch_is_absent", "extra_offsets_short"):
+            if k in b:
+                cur[k] = bool(b[k])
+        c["sop"] = cur
     if isinstance(body.get("code_behaviour"), dict):
         c["code_behaviour"] = {k: v for k, v in body["code_behaviour"].items()
-                               if v in ("leave", "absent", "off", "overtime", "halfday", "duty", "times")}
+                               if v in ("leave", "absent", "off", "overtime", "halfday", "duty", "times", "short_leave")}
     if body.get("offday_convention") in ("sun1", "mon0"):
         c["offday_convention"] = body["offday_convention"]
     return c

@@ -25,7 +25,7 @@
     off: { label: "Off", color: "var(--off)" },
     pending: { label: "Not yet", color: "var(--pending)" },
   };
-  const FLAGS = { missing_out: "No punch-out", early_out: "Left early", overtime: "Overtime", extra_day: "Worked on off day", leave_but_present: "Leave + present", half_day: "Half day", on_duty: "On duty" };
+  const FLAGS = { missing_out: "No punch-out", early_out: "Left early", overtime: "Overtime", extra_day: "Worked on off day", leave_but_present: "Leave + present", half_day: "Half day", on_duty: "On duty", short_leave: "Short leave" };
   const pill = (s) => `<span class="status st-${s}"><span class="dot" style="background:${STATUS[s].color}"></span>${STATUS[s].label}</span>`;
 
   const I = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -609,7 +609,7 @@
   // ------------------------------------------------------------ shared UI pieces
   const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
   const BEHAVIOUR = { leave: "Leave (counts toward balance)", absent: "Marks absent", off: "No duty that day", overtime: "All worked time is overtime",
-    halfday: "Half day", duty: "On official duty (present)", times: "Corrected in/out times" };
+    halfday: "Half day", duty: "On official duty (present)", times: "Corrected in/out times", short_leave: "Short leave (2 hours)" };
   const REQ_STATUS = { pending: ["Waiting for approval", "late"], applied: ["Applied", "present"], rejected: ["Rejected", "absent"], undone: ["Undone", "off"] };
 
   function modal(title, body, { wide = false, foot = "" } = {}) {
@@ -946,6 +946,57 @@
     });
   }
 
+  // ------------------------------------------------------------ SOP leave deduction
+  async function viewSop(r) {
+    const p = r.params, month = p.month || state.meta.latest_date.slice(0, 7), center = state.me.center || p.center || "";
+    setTitle("Leave deduction (SOP)", `<input class="input" type="month" id="fMonth" value="${month}" max="${state.meta.today.slice(0, 7)}" aria-label="Month">` + stationSelect(center)
+      + `<button class="btn" type="button" id="xX">${ICON.xls} Excel</button><button class="btn" type="button" id="xP">${ICON.pdf} PDF</button>`);
+    $("#fMonth").onchange = (e) => e.target.value && setParam({ month: e.target.value, page: "" });
+    const c = $("#fCenter"); if (c) c.onchange = (e) => setParam({ center: e.target.value, dept: "", page: "" });
+    const exportQ = qs({ month, center, dept: p.dept, q: p.q });
+    $("#xX").onclick = () => download(`/api/export/sop.xlsx?${exportQ}`);
+    $("#xP").onclick = () => download(`/api/export/sop.pdf?${exportQ}`);
+    loading();
+    const data = await api(`/api/sop?${qs({ month, center, dept: p.dept, q: p.q, sort: p.sort, only: p.all ? "" : "1", page: p.page })}`);
+    const rl = data.rules, t = data.totals;
+    $("#lead").innerHTML = `${short(data.from)} to ${short(data.to)} · <b style="color:var(--text)">${t.leave_debit_total}</b> days of leave to debit · ${t.single_punch_days} days without check-out · ${t.absent_sop} absences under the SOP`;
+    $("#view").innerHTML = `
+      <div class="toolbar">
+        <select class="select" id="fDept" aria-label="Department"><option value="">All departments</option>${deptOptions(p.dept, { station: center || null })}</select>
+        <input class="input" id="fQ" placeholder="Search name or PNo" value="${esc(p.q || "")}" aria-label="Search">
+        <label class="check" style="margin:0"><input type="checkbox" id="fAll" ${p.all ? "checked" : ""}> Show everyone</label>
+        <span class="grow"></span>
+        <select class="select" id="fSort" aria-label="Order">${[["debit", "Most leave to debit"], ["short", "Most short hours"], ["single", "Most days without check-out"], ["absent", "Most absences"], ["name", "Name"]].map(([v, l]) => `<option value="${v}" ${(p.sort || "debit") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      </div>
+      <p class="muted rep-help">Late arrivals and early leaving are added up for the month. ${rl.extra_offsets_short ? "Extra hours worked beyond office timings are taken off. " : ""}Every ${rl.hours_per_leave} hours short is 1 earned leave (${rl.hours_per_leave_shift} hours for shift staff); the rest carries as hours.
+        ${rl.short_leaves_free} short leaves a month cover up to ${rl.short_leave_minutes} minutes each; every further short leave is 1 day. ${rl.single_punch_is_absent ? "A day without check-in or check-out is an absence." : ""}</p>
+      <section class="panel" id="sopT"></section>`;
+    $("#fDept").onchange = (e) => setParam({ dept: e.target.value, page: "" });
+    $("#fSort").onchange = (e) => setParam({ sort: e.target.value, page: "" });
+    $("#fAll").onchange = (e) => setParam({ all: e.target.checked ? "1" : "", page: "" });
+    let tq; $("#fQ").oninput = (e) => { clearTimeout(tq); tq = setTimeout(() => setParam({ q: e.target.value, page: "" }), 350); };
+    const n = (v, warn) => v ? `<span style="${warn ? "color:var(--late);font-weight:600" : ""}">${v}</span>` : `<span class="muted">–</span>`;
+    const cols = [
+      { label: "Employee", cls: "name", html: (x) => `<b>${esc(x.name)}</b><small>${x.pno} · ${esc(x.title)}</small>` },
+      { label: "Station / department", html: (x) => `${esc(x.center_name)}<br><small class="muted">${esc(x.dept_name)}</small>` },
+      { label: "Staff", html: (x) => `${x.staff_type}<br><small class="muted">${x.hours_per_leave} h = 1 leave</small>` },
+      { label: "Late", num: true, html: (x) => x.late_min ? `${hm(x.late_min)}<br><small class="muted">${x.late_days} day${x.late_days === 1 ? "" : "s"}</small>` : n(0) },
+      { label: "Left early", num: true, html: (x) => x.early_min ? `${hm(x.early_min)}<br><small class="muted">${x.early_days} day${x.early_days === 1 ? "" : "s"}</small>` : n(0) },
+      { label: "Extra worked", num: true, html: (x) => x.offset_min ? `−${hm(x.offset_min)}` : n(0) },
+      { label: "Net short", num: true, html: (x) => x.net_short_min ? `<b>${hm(x.net_short_min)}</b>` : n(0) },
+      { label: "Earned leave", num: true, html: (x) => n(x.el_deduct, true) },
+      { label: "Short leaves", num: true, html: (x) => x.short_leaves ? `${x.short_leaves}${x.short_leaves_over ? ` <small style="color:var(--late)">(+${x.short_leaves_over} day)</small>` : ""}` : n(0) },
+      { label: "Leave to debit", num: true, html: (x) => x.leave_debit_total ? `<b style="color:var(--late)">${x.leave_debit_total} day${x.leave_debit_total > 1 ? "s" : ""}</b>` : n(0) },
+      { label: "Carried", num: true, html: (x) => x.carry_min ? hm(x.carry_min) : n(0) },
+      { label: "No check-out", num: true, html: (x) => n(x.single_punch_days, true) },
+      { label: "Absent (SOP)", num: true, html: (x) => n(x.absent_sop, x.absent_sop > 0) },
+    ];
+    $("#sopT").innerHTML = data.total ? table(cols, data.rows, { onRow: true }) + pager(data) : `<div class="empty">Nobody is short this month${p.all ? "" : `. <a href="#" id="showAll">Show everyone</a>`}.</div>`;
+    wireTable($("#sopT"), data.rows, (x) => go("employee", { month }, x.pno));
+    wirePager($("#sopT"));
+    if ($("#showAll")) $("#showAll").onclick = (e) => { e.preventDefault(); setParam({ all: "1" }); };
+  }
+
   // ------------------------------------------------------------ monthly
   const DAYCODE = { p: "present", l: "late", a: "absent", v: "leave", h: "holiday", o: "off", n: "pending" };
   async function viewMonthly(r) {
@@ -964,6 +1015,7 @@
         <select class="select" id="fDept" aria-label="Department"><option value="">All departments</option>${deptOptions(p.dept, { station: center || null })}</select>
         <input class="input" id="fQ" placeholder="Search name or PNo" value="${esc(p.q || "")}" aria-label="Search">
         <span class="grow"></span>
+        <a class="btn" href="#/sop?${qs({ month, center })}">${ICON.leave} Leave deduction (SOP)</a>
         <button class="btn" type="button" id="xPay" title="Overtime = time worked beyond the shift's hours">${ICON.xls} Overtime for payroll</button>
         <button class="btn" type="button" id="xX">${ICON.xls} Excel</button>
         <button class="btn" type="button" id="xP">${ICON.pdf} PDF</button>
@@ -1137,7 +1189,7 @@
         ${compact ? "" : `<td class="name"><a href="#/employee/${x.pno}"><b>${esc(x.name)}</b></a><small>${x.pno} · ${esc(x.station)}</small></td>`}
         <td><b>${esc(x.code_name || "")}</b><br><small class="muted">${short(x.from)}${x.to !== x.from ? " – " + short(x.to) : ""}${x.in || x.out ? ` · ${x.in || ""}${x.out ? "–" + x.out : ""}` : ""}</small></td>
         <td style="max-width:280px">${esc(x.reason || "")}${x.approved_by ? `<br><small class="muted">Approved by ${esc(x.approved_by)}</small>` : ""}${x.note ? `<br><small class="muted">Note: ${esc(x.note)}</small>` : ""}</td>
-        <td><small>${esc(x.requested_by)}<br><span class="muted">${esc(x.requested_at)}</span>${x.decided_by && x.status !== "applied" || (x.decided_by && x.decided_by !== x.requested_by) ? `<br><span class="muted">Decided: ${esc(x.decided_by)}</span>` : ""}</small></td>
+        <td><small>${esc(x.requested_by)}<br><span class="muted">${esc(x.requested_at)}</span>${x.days_late ? `<br><span class="flag warn" title="SOP: a forgotten punch is reported the next day through the Head of Department">Reported ${x.days_late} working day${x.days_late > 1 ? "s" : ""} late</span>` : ""}${x.decided_by && x.status !== "applied" || (x.decided_by && x.decided_by !== x.requested_by) ? `<br><span class="muted">Decided: ${esc(x.decided_by)}</span>` : ""}</small></td>
         <td><span class="status st-${REQ_STATUS[x.status][1]}">${REQ_STATUS[x.status][0]}</span></td>
         <td>${x.files.map((f) => `<a href="/api/files/${f.id}" download>${ICON.clip}${esc(f.name)}</a>`).join("<br>")}</td>
         <td style="white-space:nowrap">${x.can_decide && state.me.writes ? `<button class="btn" data-approve="${x.id}">${ICON.check} Approve</button> <button class="btn" data-reject="${x.id}">Reject</button>` : ""}
@@ -1486,6 +1538,18 @@
           <label class="field" style="margin-top:14px;max-width:420px">How weekly off days are numbered in TimeTable<select class="select" id="offConv"><option value="sun1" ${s.offday_convention === "sun1" ? "selected" : ""}>1 = Sunday … 7 = Saturday</option><option value="mon0" ${s.offday_convention === "mon0" ? "selected" : ""}>0 = Monday … 6 = Sunday</option></select></label>
         </div></section>
 
+        <section class="panel"><div class="panel-head"><h2>Biometric SOP</h2><span class="sub">Office Orders HPP/271/190 and HPP/271/2171, Circulars of 2017 and 2024</span></div><div class="panel-body">
+          <div class="form-grid">
+            <label class="field">Short hours that make 1 earned leave (general staff)<input class="input" type="number" min="1" id="sopH" value="${s.sop.hours_per_leave}"></label>
+            <label class="field">Short hours that make 1 earned leave (shift staff)<input class="input" type="number" min="1" id="sopHS" value="${s.sop.hours_per_leave_shift}"></label>
+            <label class="field">Short leaves allowed a month<input class="input" type="number" min="0" id="sopSL" value="${s.sop.short_leaves_free}"></label>
+            <label class="field">Minutes covered by one short leave<input class="input" type="number" min="0" id="sopSLM" value="${s.sop.short_leave_minutes}"></label>
+          </div>
+          <label class="check"><input type="checkbox" id="sopSingle" ${s.sop.single_punch_is_absent ? "checked" : ""}> A day without check-in or check-out counts as absence</label>
+          <label class="check"><input type="checkbox" id="sopOff" ${s.sop.extra_offsets_short ? "checked" : ""}> Hours worked beyond office timings are set against late arrival and early leaving</label>
+          <p class="hint-line">Used by Monthly → Leave deduction (SOP). The 15-minute grace comes from each shift's InThreshold in TimeTable. Shift staff are people who mostly work a shift starting outside 07:00–11:00 or shorter than 7 hours. A day code named "Short leave" is treated as a short leave.</p>
+        </div></section>
+
         <section class="panel"><div class="panel-head"><h2>Assistant and devices</h2></div><div class="panel-body">
           <p class="muted" style="margin-top:0">Without a key, the assistant uses its built-in English and Roman Urdu understanding and works offline. With a Claude API key it understands more freely worded questions. Only the question text is sent, never employee data.</p>
           <div class="form-grid">
@@ -1520,6 +1584,8 @@
       leave_quota: Object.fromEntries($$("[data-quota]").map((i) => [i.dataset.quota, i.value])),
       code_behaviour: Object.fromEntries($$("[data-beh]").map((i) => [i.dataset.beh, i.value])),
       offday_convention: $("#offConv").value,
+      sop: { hours_per_leave: $("#sopH").value, hours_per_leave_shift: $("#sopHS").value, short_leaves_free: $("#sopSL").value,
+        short_leave_minutes: $("#sopSLM").value, single_punch_is_absent: $("#sopSingle").checked, extra_offsets_short: $("#sopOff").checked },
     });
     $("#test").onclick = async () => {
       $("#dbNote").innerHTML = `<div class="note">Connecting…</div>`;
@@ -1591,7 +1657,7 @@
   // ------------------------------------------------------------ render loop
   const VIEWS = { dashboard: viewDashboard, attendance: viewAttendance, monthly: viewMonthly, employees: viewEmployees, employee: viewEmployee,
     devices: viewDevices, settings: viewSettings, requests: viewRequests, leave: viewLeave, shifts: viewShifts, holidays: viewHolidays,
-    users: viewUsers, audit: viewAudit, report: viewReport };
+    users: viewUsers, audit: viewAudit, report: viewReport, sop: viewSop };
   async function render() {
     if (!state.me) return;
     const r = route();
