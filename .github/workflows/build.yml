@@ -92,7 +92,8 @@ jobs:
               'cd "$D/app/backend" && exec "$D/python/bin/python3" -s app.py' > "$S/smartattend-server"
           chmod +x "$S/smartattend-server"
           echo "Native code in the service:"; find "$S" -type f \( -name "*.so" -o -name "*.dylib" \) -exec lipo -archs {} \; | sort | uniq -c
-          ! find "$S" -type f \( -name "*.so" -o -name "*.dylib" \) -exec lipo -archs {} \; | grep -qv arm64
+          bad=$(find "$S" -type f \( -name "*.so" -o -name "*.dylib" \) | while read f; do lipo -archs "$f" | grep -q arm64 || echo "$f"; done)
+          if [ -n "$bad" ]; then echo "Intel-only files:"; echo "$bad"; exit 1; fi
       - uses: actions/setup-node@v4
         with: { node-version: "20" }
       - name: Build the Mac app (Apple chip)
