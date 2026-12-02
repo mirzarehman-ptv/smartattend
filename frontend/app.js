@@ -1494,7 +1494,7 @@
 
   // ------------------------------------------------------------ settings
   async function viewSettings() {
-    setTitle("Settings");
+    setTitle("Settings", "", `SmartAttend ${esc(state.meta.version || "")} for PTV`);
     if (!can("settings")) { $("#view").innerHTML = `<div class="empty">Only administrators can change settings.</div>`; return; }
     loading();
     const s = await api("/api/settings");

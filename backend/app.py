@@ -21,6 +21,8 @@ from engine import Engine
 from exports import pdf, xlsx
 from insights import anomalies, device_status
 import station_report as SR
+
+VERSION = "1.0.0"
 import sop as SOP
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -215,7 +217,7 @@ def meta():
                     "today": date.today().isoformat(), "timetables": list(ref["timetables"].values()),
                     "codes": sorted(ref["codes"].values(), key=lambda x: x["id"]), "quotas": ref["quotas"],
                     "center_rows": [{"id": k, "name": v} for k, v in ref["center_rows"].items()],
-                    "employee_count": len(engine().filter_employees(center=sc))})
+                    "employee_count": len(engine().filter_employees(center=sc)), "version": VERSION})
 
 
 # ------------------------------------------------------------------ dashboard

@@ -1,88 +1,62 @@
-SMARTATTEND - INSTALL KARNE KA TAREEQA
-=====================================
+SMARTATTEND 1.0  -  PTV BIOMETRIC ATTENDANCE
+============================================
 
-Sirf ek dafa (pehli baar):
+1. INSTALL
+   Windows : "SmartAttend-Setup-1.0.0.exe" par double-click. Khud install ho kar khul jayega.
+             Desktop par SmartAttend ka icon ban jata hai.
+   Mac     : (sirf Apple chip, M1 se M5) "SmartAttend-1.0.0-arm64.dmg" kholein, SmartAttend ko
+             Applications mein kheench dein. Pehli dafa right-click > Open.
+   iPhone  : neeche "IPHONE" dekhein. Kuch install nahi karna.
 
-1. Python install karein
-   - "Start SmartAttend" par double-click karein. Agar Python nahi hai to
-     download page khud khul jayega.
-   - Python 3.13 download karein aur chalayein.
-   - Pehli screen par neeche "Add python.exe to PATH" par TICK zaroor lagayein.
-   - "Install Now" dabayein aur khatam hone ka intezar karein.
+2. PEHLA LOGIN
+   Username: admin     Password: admin123   (foran badal dein: upar apne naam ka gol button > Change password)
+   Shuru mein demo data dikhta hai (upar "Demo data" likha hota hai).
 
-2. "Start SmartAttend" par dobara double-click karein
-   - Pehli dafa 1-2 minute lagenge (internet chahiye).
-   - Desktop par SmartAttend ka icon ban jayega.
-   - Browser khud khulega.
+3. ASAL DATA (SQL Server 192.168.27.31) SE JORNA
+   - Apne naam ka gol button > Settings > "SQL Server (Biometric)".
+   - Username aur password likhein > "Test connection" > "Check database structure".
+   - Sab theek ho to "Save and reconnect".
+   - Purana software (AttendanceReport) saath saath chalta rahega; dono ek hi data dekhte hain.
 
-3. Login
-   - Username: admin     Password: admin123
-
-Search kaise karein:
-   - Upar search box mein naam ya personal number (PNo) likhein: us din ki
-     attendance foran nazar aayegi. Keyboard par "/" dabane se bhi search khulta hai.
-   - "Attendance" page par: tareekh (ya kai din), naam/PNo, station, department, shift,
-     "Late by at least" mein 15 min / 30 min / 1 hour / 2 hours dabayein (ya apne minute likhein).
-     Yeh har shakhs ki APNI shift se ginta hai: 9 baje wala 9:30 ke baad, 3 baje wala 3:30 ke baad --
-     sab shifts ke late log ek hi list mein. "Left early by at least" shift khatam hone se pehle jaane walon ke liye.
-     "Came in after" mein apna waqt (jaise 09:30) likhein ya 09:00/09:15/09:30/10:00 dabayein.
-     "Attendance not marked" button se un logon ki list aati hai jinki hazri nahi lagi.
-   - Jo list screen par ho, wohi Excel ya PDF mein nikal sakte hain.
-
-Roz ka istemal:
-   - Desktop par SmartAttend icon par double-click karein.
-   - Kali window khuli rehne dein. Band karne se SmartAttend band ho jata hai.
-
-Asal data (SQL Server 192.168.27.31) se jorna:
-   - Upar right corner mein apne naam ke gol nishan par click karein, phir Settings.
-   - "SQL Server (Biometric)" chunein.
-   - Username aur password likhein (jo purane software mein lagta hai).
-   - "Test connection" dabayein, phir "Check database structure".
-   - "Download structure report" se jo file bane, wo bhej dein.
-   - Sab theek ho to "Save and reconnect" dabayein.
-
-Changes (chutti, haath wali attendance, shift, holidays) chalu karna:
-   - Pehle IT se server par yeh teen files chalwayein (folder "sql" mein hain):
+4. CHANGES CHALU KARNA (chhutti, haath wali attendance, shifts, holidays)
+   - IT se server par "sql" folder ki teen files chalwayein:
      readonly-login.sql, smartattend-tables.sql, write-access.sql
-   - Settings mein "Check database structure" sab "Matches" dikhaye.
-   - "Day codes" list check karein ke har code ka matlab sahi hai.
-   - "Allow SmartAttend to write to the database" par tick lagayein aur
-     "Save settings" dabayein.
-   - Is ke baad purana aur naya software dono ek hi data dikhayenge.
+   - Settings > "Day codes" mein har code ka matlab check karein.
+   - "Allow SmartAttend to write to the database" par tick > Save settings.
 
-Masla ho to: kali window ki tasveer (screenshot) bhej dein.
+5. STATIONS AUR USERS
+   - Apne naam ka gol button > Users and roles > Add user.
+   - Har station ke liye user: Role = Station Manager, Station = us station ka naam.
+     Woh sirf apne station ka data dekhega (har screen, Excel, PDF, assistant).
+   - Poore PTV ka data sirf us role ko dikhta hai jis par "(sees every station)" likha ho
+     (Administration). Yeh sirf apne paas rakhein.
+   - 5 dafa ghalat password par woh computer / phone 5 minute ruk jata hai.
 
-MAC PAR:
-   - Asaan tareeqa: office ke Windows PC par "scripts\run-server.bat" chalayein.
-     Phir Mac (ya kisi bhi computer) ke browser mein kholein: http://<us PC ka IP>:8765
-     Mac par kuch install nahi karna parta.
-   - Mac par khud chalana ho: "Start SmartAttend (Mac).command" par right-click > Open.
-     Demo data foran chalega. Asal SQL Server se jorne ke liye Mac par Microsoft ka
-     "ODBC Driver 18 for SQL Server" install karna hoga (IT kar sakta hai).
+6. ROZ KA KAAM
+   Overview       : aaj kitne aaye, late, hazri nahi lagi, devices.
+   Search (upar)  : naam ya PNo likhein, us din ki hazri foran.
+   Attendance     : tareekh, station, department, shift chunein.
+                    "Late by at least" 15 min / 30 min / 1 hour / 2 hours: har shakhs ki APNI shift se.
+                    "Left early by at least": shift khatam hone se pehle jaane wale.
+                    "Not marked": jinki hazri nahi lagi.
+   Monthly        : mahine ka khulasa, payroll overtime.
+   Station report : HR wala rangon wala format (Karachi file jaisa). Row par click kar ke rang / remark
+                    badlein, Contractual / PBE lagayein. Excel aur PDF upar daein taraf.
+   Leave deduction (SOP) : Monthly page par button. Late + jaldi jaane ke ghante, zyada kaam minus,
+                    7 ghante = 1 earned leave (shift walon ke 6). 2 short leave muaf, teesri = 1 din.
+                    Check-in ya check-out na ho to absent. Numbers: Settings > Biometric SOP.
+   Amendments     : chhutti / bhoola hua punch darj karein; Head of Department approve karta hai.
+                    Agle din ke baad darj ho to "Reported X working days late" likha aata hai.
+   Assistant (sitara button): Roman Urdu mein poochhein, jaise "kal 30 minute late kaun aaya".
+   Har list Excel ya PDF mein nikal sakti hai.
 
-STATION REPORT (HR wala rangon wala format)
-   Upar menu mein "Station report" kholein. Station aur mahine (From / to) chunein.
-   Har department ki alag table banegi: NAME, P.NO, Designation, har mahine ki hazri (bracket mein kaam ke din),
-   Check out Not Mark, Attendance Not Mark, On Leave aur Remarks -- bilkul Karachi wali file ki tarah, wahi rang.
-   Lal = 10 ya zyada din hazri nahi lagi, halka lal = 6 ya zyada din check-out nahi, hara = 12 ya zyada din chutti,
-   naam peela = 5 ya zyada din late / jaldi gaye, narangi = data hi nahi (machine par kabhi punch nahi hua).
-   "Biometric Attachment Blank" (neela) aur Contractual / PBE aap khud lagate hain: row par click karein.
-   Aap ki tabdeeli yaad rehti hai aur Excel / PDF mein bhi aati hai. Excel aur PDF button upar daein taraf hain.
+7. IPHONE
+   1. Jis PC par SmartAttend chalta hai: Settings > "iPhone and phones" par tick > Save.
+   2. SmartAttend band kar ke dobara kholein. Windows firewall poochhe to "Allow".
+   3. Settings mein pata likha aayega, jaise http://192.168.27.50:8765
+   4. iPhone office Wi-Fi par ho. Safari mein woh pata likhein, login karein.
+   5. Share > "Add to Home Screen". PTV icon wala SmartAttend ban jayega.
+   Woh PC on aur SmartAttend khula rehna chahiye. Office se bahar ho to VPN chahiye.
 
-LEAVE DEDUCTION (SOP)
-   Monthly page par "Leave deduction (SOP)" dabayein, ya seedha mahina chunein.
-   SOP (Office Order HPP/271/2171, 26.04.2019) ke mutabiq: mahine ke late aur jaldi jaane ke ghante jod kar,
-   zyada kaam kiye ghante minus kar ke, har 7 ghante = 1 earned leave (shift walon ke liye 6 ghante).
-   Mahine mein 2 short leave (2-2 ghante) muaf, teesri short leave = 1 din ki chutti.
-   Check-in ya check-out na ho to wo din absent gina jata hai.
-   Yeh sab numbers Settings > Biometric SOP mein badal sakte hain. Excel / PDF bhi wahin se.
-   Amendments mein jo bhoola hua punch agle din ke baad darj ho, us par "Reported X working days late" likha aata hai.
-
-IPHONE PAR CHALANA
-   1. Jis PC par SmartAttend chal raha hai, us mein Settings > "iPhone and phones" mein tick lagayein, Save karein.
-   2. SmartAttend band kar ke dobara kholein. Windows firewall poochhe to "Allow" dabayein.
-   3. Settings mein ek pata (jaise http://192.168.27.50:8765) likha aayega.
-   4. iPhone office ke Wi-Fi par ho. Safari kholein, woh pata likhein, login karein.
-   5. Neeche Share button > "Add to Home Screen". Ab iPhone par PTV ke icon wala SmartAttend app ban jayega.
-   Woh PC on rehna chahiye aur SmartAttend khula rehna chahiye.
-
+8. MASLA HO TO
+   Screen ki tasveer (screenshot) bhej dein. Settings > "Download structure report" wali file bhi.
