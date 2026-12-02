@@ -85,7 +85,7 @@ jobs:
           file "$S/python/bin/python3.12" | tee /dev/stderr | grep -q arm64
           pip download --dest wheels --only-binary=:all: --platform macosx_11_0_arm64 --python-version 3.12 --implementation cp \
               flask waitress openpyxl reportlab pymssql
-          pip install --no-deps --no-index --target "$S/app/site" wheels/*.whl
+          pip install --no-deps --no-index --only-binary=:all: --platform macosx_11_0_arm64 --python-version 3.12 --implementation cp --target "$S/app/site" wheels/*.whl
           cp -R backend "$S/app/backend"; rm -rf "$S/app/backend/dist" "$S/app/backend/build" "$S/app/backend/__pycache__"
           cp -R frontend sql "$S/app/"
           printf '%s\n' '#!/bin/sh' 'D="$(cd "$(dirname "$0")" && pwd)"' 'export PYTHONPATH="$D/app/site" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1' \
