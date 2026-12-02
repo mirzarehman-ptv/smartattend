@@ -51,6 +51,7 @@
       "target": "dmg",
       "icon": "build/icon.png",
       "category": "public.app-category.business",
+      "minimumSystemVersion": "14.0",
       "identity": null
     },
     "dmg": {
