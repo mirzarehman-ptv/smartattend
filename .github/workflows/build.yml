@@ -50,26 +50,23 @@ jobs:
           path: desktop/dist/SmartAttend-Setup-*.exe
 
   mac:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest      # Apple silicon only (M1 ... M5)
-            label: Apple-silicon
-    runs-on: ${{ matrix.os }}
+    # GitHub's Apple-silicon machines have stopped picking up jobs for this repository, so the
+    # Apple-chip (M1-M5) app is put together on an Intel Mac: a native arm64 Python runtime,
+    # arm64 packages and the arm64 Electron shell. Nothing in it is Intel code.
+    runs-on: macos-15-intel
+    env:
+      PBS: "20241016"
+      PYV: "3.12.7"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - name: Build the SmartAttend service (with its own SQL Server driver)
+      - name: Test the service code on this Mac first
         working-directory: backend
         run: |
-          pip install flask waitress openpyxl reportlab pymssql pyinstaller
-          pyinstaller --noconfirm --onedir --name smartattend-server --add-data "../frontend:frontend" --add-data "../sql:sql" --add-data "fonts:fonts" --hidden-import station_report --hidden-import pymssql --hidden-import waitress --hidden-import seed_demo app.py
-      - name: Check the built service starts and works
-        run: |
+          pip install flask waitress openpyxl reportlab pymssql
           export SMARTATTEND_DATA="$RUNNER_TEMP/sa" SMARTATTEND_PORT=8799
-          backend/dist/smartattend-server/smartattend-server &
+          python app.py &
           sleep 25
           curl -sf http://127.0.0.1:8799/ > /dev/null
           curl -sf -c c.txt -H 'Content-Type: application/json' -d '{"username":"admin","password":"admin123"}' http://127.0.0.1:8799/api/login > /dev/null
@@ -79,40 +76,59 @@ jobs:
           echo "SQL Server driver check: $msg"; ! echo "$msg" | grep -q "No SQL Server driver"
           curl -sf -b c.txt -o r.pdf "http://127.0.0.1:8799/api/export/station-report.pdf?center=10" && grep -aq "Roboto-Bold" r.pdf && echo "Station report PDF OK"
           kill %1
+      - name: Put together the Apple-chip service (Python runtime + packages + SmartAttend)
+        run: |
+          S=backend/dist/smartattend-server
+          mkdir -p "$S/app"
+          curl -sfL -o py.tgz "https://github.com/astral-sh/python-build-standalone/releases/download/${PBS}/cpython-${PYV}+${PBS}-aarch64-apple-darwin-install_only.tar.gz"
+          tar -xzf py.tgz -C "$S"            # gives $S/python
+          file "$S/python/bin/python3.12" | tee /dev/stderr | grep -q arm64
+          pip download --dest wheels --only-binary=:all: --platform macosx_11_0_arm64 --python-version 3.12 --implementation cp \
+              flask waitress openpyxl reportlab pymssql
+          pip install --no-deps --no-index --target "$S/app/site" wheels/*.whl
+          cp -R backend "$S/app/backend"; rm -rf "$S/app/backend/dist" "$S/app/backend/build" "$S/app/backend/__pycache__"
+          cp -R frontend sql "$S/app/"
+          printf '%s\n' '#!/bin/sh' 'D="$(cd "$(dirname "$0")" && pwd)"' 'export PYTHONPATH="$D/app/site" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1' \
+              'cd "$D/app/backend" && exec "$D/python/bin/python3" -s app.py' > "$S/smartattend-server"
+          chmod +x "$S/smartattend-server"
+          echo "Native code in the service:"; find "$S" -type f \( -name "*.so" -o -name "*.dylib" \) -exec lipo -archs {} \; | sort | uniq -c
+          ! find "$S" -type f \( -name "*.so" -o -name "*.dylib" \) -exec lipo -archs {} \; | grep -qv arm64
       - uses: actions/setup-node@v4
         with: { node-version: "20" }
-      - name: Build the Mac app
+      - name: Build the Mac app (Apple chip)
         working-directory: desktop
         env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
         run: |
           npm install
-          npm run dist:mac
+          npx electron-builder --mac dir --arm64 --publish never
       - name: Sign the whole app (ad-hoc) and make the disk image
         # Without one consistent signature macOS reports the app as "damaged".
         run: |
           APP=$(ls -d desktop/dist/mac*/SmartAttend.app)
+          lipo -archs "$APP/Contents/MacOS/SmartAttend" | grep -q arm64
           xattr -cr "$APP"
           find "$APP/Contents/Resources/server" -type f \( -name "*.so" -o -name "*.dylib" -o -perm -u+x \) -exec codesign --force --sign - {} \; 2>/dev/null || true
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
-          VER=$(node -p "require('./desktop/package.json').version"); ARCH=$(uname -m | sed 's/x86_64/x64/')
+          VER=$(node -p "require('./desktop/package.json').version")
           mkdir -p dmgroot && cp -R "$APP" dmgroot/ && ln -s /Applications dmgroot/Applications
           # hdiutil sometimes fails with "Resource busy" on GitHub's Macs; try a few times
           for i in 1 2 3 4 5; do
-            hdiutil create -volname SmartAttend -srcfolder dmgroot -ov -format UDZO "desktop/dist/SmartAttend-$VER-$ARCH.dmg" && break
+            hdiutil create -volname SmartAttend -srcfolder dmgroot -ov -format UDZO "desktop/dist/SmartAttend-$VER-arm64.dmg" && break
             echo "hdiutil failed, retrying in 10 s"; sleep 10
             [ "$i" = 5 ] && exit 1
           done
-      - name: Check the app inside the disk image opens its service
+      - name: Check the disk image
         run: |
           DMG=$(ls desktop/dist/*.dmg); hdiutil attach "$DMG" -mountpoint /tmp/sa -nobrowse
           codesign --verify --deep --strict /tmp/sa/SmartAttend.app && echo "Signature OK"
-          SMARTATTEND_DATA="$RUNNER_TEMP/sa2" SMARTATTEND_PORT=8798 /tmp/sa/SmartAttend.app/Contents/Resources/server/smartattend-server &
-          sleep 25; curl -sf http://127.0.0.1:8798/ > /dev/null && echo "Service inside the app starts"
-          kill %1; hdiutil detach /tmp/sa
+          test -x /tmp/sa/SmartAttend.app/Contents/Resources/server/smartattend-server
+          test -f /tmp/sa/SmartAttend.app/Contents/Resources/server/app/backend/fonts/Roboto-Bold.ttf
+          test -f /tmp/sa/SmartAttend.app/Contents/Resources/server/app/frontend/index.html && echo "Contents OK"
+          hdiutil detach /tmp/sa
       - uses: actions/upload-artifact@v4
         with:
-          name: SmartAttend-Mac-${{ matrix.label }}
+          name: SmartAttend-Mac-Apple-chip
           path: desktop/dist/*.dmg
 
   release:
