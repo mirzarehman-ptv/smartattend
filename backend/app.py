@@ -158,12 +158,22 @@ def paging(rows):
     return {"total": len(rows), "page": page, "size": size, "rows": rows[(page - 1) * size: page * size]}
 
 
+_FAILS = {}
+
+
 @app.post("/api/login")
 def login():
+    import time
+    ip, now = request.remote_addr or "?", time.time()
+    fails = [t for t in _FAILS.get(ip, []) if now - t < 300]
+    if len(fails) >= 5:
+        return jsonify({"error": "Too many wrong passwords. Wait 5 minutes and try again."}), 429
     body = request.get_json(force=True)
     uid = W.check_login(db(), (body.get("username") or "").strip(), body.get("password") or "", LocalStore())
     if not uid:
+        _FAILS[ip] = fails + [now]
         return jsonify({"error": "Username or password is incorrect, or the account is switched off."}), 401
+    _FAILS.pop(ip, None)
     session.clear()
     session.permanent = True
     session["uid"] = uid
@@ -950,6 +960,37 @@ def ask_api():
     return jsonify(ask(q, engine(), cfg, scope()))
 
 
+# ------------------------------------------------------------------ phones on the office network
+LISTEN_HOST = "127.0.0.1"
+LISTEN_PORT = 8765
+
+
+def lan_addresses():
+    """this PC's addresses on the office network (no traffic is sent)"""
+    import socket
+    found = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("192.168.27.31", 1433))   # picks the network card that reaches the database server
+        found.append(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            found.append(info[4][0])
+    except OSError:
+        pass
+    return [a for i, a in enumerate(found) if a not in found[:i] and not a.startswith("127.") and not a.startswith("169.254.")]
+
+
+def _phone_info(c):
+    on = bool(c.get("phone_access"))
+    live = LISTEN_HOST == "0.0.0.0"
+    return {"enabled": on, "live": live, "restart_needed": on != live, "port": LISTEN_PORT,
+            "urls": [f"http://{a}:{LISTEN_PORT}" for a in lan_addresses()] if live else []}
+
+
 # ------------------------------------------------------------------ settings
 def _public_cfg():
     c = load_config()
@@ -958,7 +999,7 @@ def _public_cfg():
             "ai": {"model": c["ai"].get("model"), "has_key": bool(c["ai"].get("anthropic_api_key"))},
             "allow_writes": writes_allowed(c), "overtime": c.get("overtime"), "leave_quota": c.get("leave_quota") or {},
             "code_behaviour": c.get("code_behaviour") or {}, "offday_convention": c.get("offday_convention", "sun1"),
-            "sop": SOP.rules(c),
+            "sop": SOP.rules(c), "phone": _phone_info(c),
             "sa_tables": {t: db().has(t) for t in SA_TABLES} if c["mode"] == db().mode else None}
 
 
@@ -970,6 +1011,8 @@ def get_settings():
 
 def _merge(body):
     c = load_config()
+    if "phone_access" in body:
+        c["phone_access"] = bool(body["phone_access"])
     if "mode" in body:
         c["mode"] = "sqlserver" if body["mode"] == "sqlserver" else "demo"
     ss = body.get("sqlserver") or {}
@@ -1093,16 +1136,22 @@ def index():
 def static_files(p):
     if p.startswith("api/"):
         abort(404)
+    if p.endswith(".webmanifest"):
+        return send_from_directory(FRONTEND, p, mimetype="application/manifest+json")
     return send_from_directory(FRONTEND, p)
 
 
 def serve(port):
+    global LISTEN_HOST, LISTEN_PORT
+    # phones (iPhone) on the office network can open SmartAttend when Settings > Phones is switched on
+    host = os.environ.get("SMARTATTEND_HOST") or ("0.0.0.0" if load_config().get("phone_access") else "127.0.0.1")
+    LISTEN_HOST, LISTEN_PORT = host, port
     try:
         from waitress import serve as wserve      # production server, handles many users at once
         print("Using waitress")
-        wserve(app, host=os.environ.get("SMARTATTEND_HOST", "127.0.0.1"), port=port, threads=12)
+        wserve(app, host=host, port=port, threads=12)
     except ImportError:
-        app.run(host=os.environ.get("SMARTATTEND_HOST", "127.0.0.1"), port=port, threaded=True)
+        app.run(host=host, port=port, threaded=True)
 
 
 if __name__ == "__main__":

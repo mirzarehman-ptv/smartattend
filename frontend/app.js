@@ -1538,6 +1538,15 @@
           <label class="field" style="margin-top:14px;max-width:420px">How weekly off days are numbered in TimeTable<select class="select" id="offConv"><option value="sun1" ${s.offday_convention === "sun1" ? "selected" : ""}>1 = Sunday … 7 = Saturday</option><option value="mon0" ${s.offday_convention === "mon0" ? "selected" : ""}>0 = Monday … 6 = Sunday</option></select></label>
         </div></section>
 
+        <section class="panel"><div class="panel-head"><h2>iPhone and phones</h2><span class="sub">Open SmartAttend on a phone connected to the office Wi-Fi</span></div><div class="panel-body">
+          <label class="check"><input type="checkbox" id="phoneOn" ${s.phone.enabled ? "checked" : ""}> Let phones on the office network open SmartAttend from this computer</label>
+          ${s.phone.restart_needed ? `<div class="note">Close SmartAttend and open it again to ${s.phone.enabled ? "switch phone access on" : "switch phone access off"}. If Windows asks about the firewall, choose <b>Allow</b>.</div>` : ""}
+          ${s.phone.live ? (s.phone.urls.length ? `<p style="margin:10px 0 4px">On the iPhone, open Safari and type:</p>${s.phone.urls.map((u) => `<div class="phone-url">${esc(u)}</div>`).join("")}
+            <p class="hint-line">Then tap Share → <b>Add to Home Screen</b>. SmartAttend gets its own PTV icon and opens full screen. Sign in with the same username and password. This computer must stay on with SmartAttend open.</p>`
+            : `<div class="note bad">Phone access is on, but this computer is not connected to a network.</div>`) : ""}
+          <p class="hint-line">Each person sees only what their own account allows. After 5 wrong passwords a phone has to wait 5 minutes.</p>
+        </div></section>
+
         <section class="panel"><div class="panel-head"><h2>Biometric SOP</h2><span class="sub">Office Orders HPP/271/190 and HPP/271/2171, Circulars of 2017 and 2024</span></div><div class="panel-body">
           <div class="form-grid">
             <label class="field">Short hours that make 1 earned leave (general staff)<input class="input" type="number" min="1" id="sopH" value="${s.sop.hours_per_leave}"></label>
@@ -1583,7 +1592,7 @@
       overtime: { threshold_min: $("#otThr").value, round_to_min: $("#otRnd").value },
       leave_quota: Object.fromEntries($$("[data-quota]").map((i) => [i.dataset.quota, i.value])),
       code_behaviour: Object.fromEntries($$("[data-beh]").map((i) => [i.dataset.beh, i.value])),
-      offday_convention: $("#offConv").value,
+      offday_convention: $("#offConv").value, phone_access: $("#phoneOn").checked,
       sop: { hours_per_leave: $("#sopH").value, hours_per_leave_shift: $("#sopHS").value, short_leaves_free: $("#sopSL").value,
         short_leave_minutes: $("#sopSLM").value, single_punch_is_absent: $("#sopSingle").checked, extra_offsets_short: $("#sopOff").checked },
     });

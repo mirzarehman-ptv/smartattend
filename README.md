@@ -12,6 +12,7 @@ can run side by side during the switch-over.
 | Overview | Attendance for the day, the PTV network map (stations grouped by city, Islamabad as HQ), station ranking, 30-day trend, late arrivals, recent punches, approvals waiting |
 | Search (top bar) | Type a name or personal number on any page: matching staff appear with their attendance on the chosen date |
 | Leave deduction (SOP) | Month-end calculation from the biometric SOPs (Circular 05.05.2017, Office Orders HPP/271/190 of 08.01.2019 and HPP/271/2171 of 26.04.2019, Circular 30.09.2024): late + early minutes, less hours worked beyond timings, 7 h = 1 earned leave (6 h for shift staff), 2 free short leaves a month, each further one = 1 day, single-punch days = absence. Rules editable under Settings → Biometric SOP. Excel and PDF |
+| iPhone | Settings → iPhone and phones lets phones on the office Wi-Fi open SmartAttend from the PC running it (`http://<PC address>:8765`). In Safari, Share → Add to Home Screen gives a full-screen app with the PTV icon. Same logins and station limits; 5 wrong passwords lock that phone out for 5 minutes |
 | Station report | The HR biometric sheet for one station over one or more months, in the Karachi Center layout: a table per department with days attended per month (working days in brackets), check-out not marked, attendance not marked, on leave and remarks, coloured by the same colour code. Remarks and colours are generated from thresholds (`station_report` in config) and can be changed per row; contractual and PBE staff are marked once. Excel and PDF (A4 landscape, Roboto) |
 | Attendance search | One day or a date range; name/PNo; station, department, shift; **late by at least 15 min / 30 min / 1 hour / 2 hours (or any minutes) measured from each person's own shift start**, so every shift is covered in one list; **left early by at least N minutes** before own shift end; "came in after" any clock time you choose (with 09:00, 09:15, 09:30, 10:00 shortcuts); "left before"; attendance not marked, late, leave, no punch-out. Excel and PDF of exactly what is on screen |
 | Monthly | Everyone's month with a day-by-day strip, sorting and paging. Excel and PDF, plus an **overtime-for-payroll** export |
@@ -84,7 +85,7 @@ place to update.
 
 * **Easiest: let GitHub build them.** Put this folder in a GitHub repository. The workflow in
   `.github/workflows/build.yml` builds `SmartAttend-Setup-1.0.0.exe` (Windows) and
-  `SmartAttend-1.0.0-arm64.dmg` / `-x64.dmg` (Apple silicon / Intel Mac) on GitHub's machines. Find them
+  `SmartAttend-1.0.0-arm64.dmg` (Apple silicon, M1 to M5; Intel Macs are no longer built) on GitHub's machines. Find them
   under the run's *Artifacts*. Push a tag such as `v1.0.0` to publish them on the *Releases* page.
 * **On a Windows PC:** `scripts\build-windows.bat` (needs Python 3.10+, Node.js 18+ and internet). Output: `desktop\dist`.
 * **On a Mac:** `scripts/build-mac.command` (needs Python 3, Node.js and internet). Output: `desktop/dist`.

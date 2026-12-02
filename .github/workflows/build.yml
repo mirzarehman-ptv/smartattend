@@ -54,10 +54,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest      # Apple silicon (M1, M2, M3 ...)
+          - os: macos-latest      # Apple silicon only (M1 ... M5)
             label: Apple-silicon
-          - os: macos-15-intel    # Intel Macs
-            label: Intel
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -130,4 +128,4 @@ jobs:
           files: out/*
           body: |
             Windows: download SmartAttend-Setup and double-click it. If Windows shows "Windows protected your PC", click More info, then Run anyway.
-            Mac: download the arm64 file for Apple silicon Macs or the x64 file for Intel Macs, open it and drag SmartAttend to Applications. The first time, right-click SmartAttend and choose Open.
+            Mac (Apple M1 to M5): open the .dmg and drag SmartAttend to Applications. The first time, right-click SmartAttend and choose Open.

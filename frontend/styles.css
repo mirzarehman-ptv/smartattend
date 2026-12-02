@@ -616,3 +616,14 @@ td .btn { height: 30px; padding: 0 10px; font-size: 12.5px; }
 .sheet tr[role=button]:focus-visible{outline:2px solid var(--accent,#2f6fed);outline-offset:-2px}
 .sheet .ed{font-weight:400;opacity:.7}
 #sopT td:not(.name), #sopT th { white-space: nowrap; }
+
+/* phones: address box, iPhone notch / home bar when opened from the home screen */
+.phone-url{font:600 22px/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:10px 14px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:10px;display:inline-block;margin:4px 0;user-select:all}
+@media (display-mode: standalone) {
+  .topbar { padding-top: env(safe-area-inset-top); height: auto; min-height: calc(64px + env(safe-area-inset-top)); }
+  body { padding-bottom: env(safe-area-inset-bottom); }
+}
+@media (max-width: 640px) {
+  input, select, textarea { font-size: 16px !important; }   /* stops iPhone Safari zooming into fields */
+  .table-wrap { -webkit-overflow-scrolling: touch; }
+}

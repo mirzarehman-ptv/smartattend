@@ -78,3 +78,11 @@ LEAVE DEDUCTION (SOP)
    Yeh sab numbers Settings > Biometric SOP mein badal sakte hain. Excel / PDF bhi wahin se.
    Amendments mein jo bhoola hua punch agle din ke baad darj ho, us par "Reported X working days late" likha aata hai.
 
+IPHONE PAR CHALANA
+   1. Jis PC par SmartAttend chal raha hai, us mein Settings > "iPhone and phones" mein tick lagayein, Save karein.
+   2. SmartAttend band kar ke dobara kholein. Windows firewall poochhe to "Allow" dabayein.
+   3. Settings mein ek pata (jaise http://192.168.27.50:8765) likha aayega.
+   4. iPhone office ke Wi-Fi par ho. Safari kholein, woh pata likhein, login karein.
+   5. Neeche Share button > "Add to Home Screen". Ab iPhone par PTV ke icon wala SmartAttend app ban jayega.
+   Woh PC on rehna chahiye aur SmartAttend khula rehna chahiye.
+
